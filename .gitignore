@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+Skills/
+prompt.md
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,117 @@
+/* ==========================================================================
+   medhi_jaff Journal — TradeSync Monochromatic Dark Terminal Token System
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* 1. Full-Interface Monospace Typography */
+  --font-mono: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: var(--font-mono);
+
+  /* 2. Monochromatic Carbon & Matte Neutral Grayscale Surfaces */
+  --bg-canvas: #0a0a0a;
+  --bg-header: #0d0d0d;
+  --bg-inset: #131313;
+  --bg-subtle: #141414;
+  --bg-surface-1: #171717;
+  --bg-surface-weekly: #171918;
+  --bg-surface-2: #1e1e1e;
+  --bg-surface-3: #262626;
+  --bg-elevated: #262626;
+  --bg-surface-hover: #1d1d1d;
+  --bg-surface-active: #262626;
+  --bg-overlay: rgba(5, 5, 5, 0.80);
+
+  /* 3. Hairline Border System (Zero Drop Shadows on Cards) */
+  --border-hairline: #202020;
+  --border-subtle: #202020;
+  --border-outer: #242424;
+  --border-default: #262626;
+  --border-strong: #333333;
+  --border-focus: #a3a3a3;
+  --border-active-day: #d4d4d4;
+
+  /* 4. Neutral High-Legibility Text Hierarchy */
+  --text-primary: #f5f5f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #7a7a7a;
+  --text-subtle: #5c5c5c;
+
+  /* 5. High-Contrast Off-White Primary CTA & Brand Accents */
+  --cta-primary-bg: #e5e5e5;
+  --cta-primary-hover: #ffffff;
+  --cta-primary-fg: #0a0a0a;
+
+  --brand-cyan: #5bb2c9;
+  --brand-indigo: #9897f3;
+  --nav-active-bar: #7baeb8;
+
+  /* Mapped interactive aliases */
+  --accent-primary: #e5e5e5;
+  --accent-hover: #ffffff;
+  --accent-active: #d4d4d4;
+  --accent-fg: #f5f5f5;
+  --accent-soft: #262626;
+  --accent-border: #363636;
+
+  /* 6. Semantic Financial Performance Colors */
+  --profit-solid: #10b981;
+  --profit-fg: #12b67f;
+  --profit-soft: rgba(18, 182, 127, 0.14);
+  --profit-border: rgba(18, 182, 127, 0.28);
+  --profit-pill-bg: #061e16;
+  --profit-pill-border: #183028;
+
+  --loss-solid: #e86d69;
+  --loss-fg: #e86d69;
+  --loss-soft: rgba(232, 109, 105, 0.14);
+  --loss-border: rgba(232, 109, 105, 0.28);
+
+  --neutral-solid: #7baeb8;
+  --neutral-fg: #93c5d1;
+  --neutral-soft: rgba(123, 174, 184, 0.14);
+  --neutral-border: rgba(123, 174, 184, 0.28);
+
+  --amber-rank: #ec9b20;
+  --amber-soft: #3c2a0e;
+  --bronze-rank: #cd7f32;
+  --bronze-soft: #352017;
+
+  /* 7. Tight Technical Corner Radii */
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 8px;
+
+  /* 8. Elevation (reserved exclusively for floating popovers & modals) */
+  --shadow-popover: 0 16px 36px -8px rgba(0, 0, 0, 0.85), 0 0 0 1px #2a2a2a;
+  --shadow-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.92), 0 0 0 1px #2a2a2a;
+
+  /* 9. Z-Index Scale */
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-sidebar: 40;
+  --z-dropdown: 45;
+  --z-drawer: 50;
+  --z-modal: 60;
+  --z-lightbox: 70;
+  --z-toast: 80;
+
+  /* 10. Motion System */
+  --duration-instant: 60ms;
+  --duration-fast: 130ms;
+  --duration-normal: 180ms;
+  --duration-moderate: 240ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 1ms;
+    --duration-fast: 1ms;
+    --duration-normal: 1ms;
+    --duration-moderate: 1ms;
+  }
+}
