@@ -6,3 +6,5 @@ prompt.md
 .DS_Store
 Thumbs.db
 *.log
+release/TradingJournal-Portable/
+release/.cache/
