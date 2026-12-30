@@ -166,6 +166,15 @@ if (!existingAcctCols.has('account_number')) {
 if (!existingAcctCols.has('broker_name')) {
   db.exec('ALTER TABLE accounts ADD COLUMN broker_name TEXT;');
 }
+if (!existingAcctCols.has('broker_balance')) {
+  db.exec('ALTER TABLE accounts ADD COLUMN broker_balance REAL;');
+}
+if (!existingAcctCols.has('broker_balance_updated_at')) {
+  db.exec('ALTER TABLE accounts ADD COLUMN broker_balance_updated_at TEXT;');
+}
+if (!existingAcctCols.has('auto_sized')) {
+  db.exec('ALTER TABLE accounts ADD COLUMN auto_sized INTEGER NOT NULL DEFAULT 0;');
+}
 
 // Safe migration for attached_screenshots_json on ai_messages
 const existingAiMsgCols = new Set(
@@ -311,6 +320,12 @@ function rowToAccount(row) {
     color: row.color || '#5BB2C9',
     accountNumber: row.account_number ?? '',
     brokerName: row.broker_name ?? '',
+    brokerBalance:
+      row.broker_balance !== null && row.broker_balance !== undefined
+        ? Number(row.broker_balance)
+        : null,
+    brokerBalanceUpdatedAt: row.broker_balance_updated_at ?? '',
+    autoSized: Boolean(row.auto_sized),
     createdAt: row.created_at,
   };
 }
@@ -782,8 +797,13 @@ app.put('/api/accounts/:id', (req, res) => {
         ? String(brokerName || '').trim()
         : existing.broker_name ?? '';
 
+    const nextAutoSized =
+      accountSize !== undefined && Number(accountSize) > 0
+        ? 0
+        : Number(existing.auto_sized || 0);
+
     db.prepare(
-      `UPDATE accounts SET name = ?, type = ?, account_size = ?, default_risk_percent = ?, color = ?, account_number = ?, broker_name = ?
+      `UPDATE accounts SET name = ?, type = ?, account_size = ?, default_risk_percent = ?, color = ?, account_number = ?, broker_name = ?, auto_sized = ?
        WHERE id = ?`
     ).run(
       nextName,
@@ -793,6 +813,7 @@ app.put('/api/accounts/:id', (req, res) => {
       nextColor,
       nextAcctNum,
       nextBroker,
+      nextAutoSized,
       req.params.id
     );
 
@@ -1404,14 +1425,14 @@ function resolveOrCreateSyncAccount(body) {
   if (login) {
     const shortBroker = cleanBrokerDisplayName(broker, body.platform);
     const autoName = `${shortBroker} #${login}`;
-    const size = liveBal && liveBal > 0 ? Math.round(liveBal) : 10000;
+    const size = liveBal && liveBal > 0 ? Number(liveBal.toFixed(2)) : 10000;
     const color = AUTO_ACCT_COLORS[accounts.length % AUTO_ACCT_COLORS.length];
     const id = `acct-${crypto.randomBytes(4).toString('hex')}`;
     const now = new Date().toISOString();
 
     db.prepare(
-      `INSERT INTO accounts (id, name, type, account_size, default_risk_percent, color, account_number, broker_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO accounts (id, name, type, account_size, default_risk_percent, color, account_number, broker_name, broker_balance, broker_balance_updated_at, auto_sized, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       autoName,
@@ -1421,6 +1442,9 @@ function resolveOrCreateSyncAccount(body) {
       color,
       login,
       broker,
+      liveBal && liveBal > 0 ? Number(liveBal.toFixed(2)) : null,
+      liveBal && liveBal > 0 ? now : null,
+      1,
       now
     );
 
@@ -1456,6 +1480,35 @@ app.post('/api/sync/webhook', (req, res) => {
       if (out.status === 'imported') imported++;
       else if (out.status === 'updated') updated++;
       else skipped++;
+    }
+
+    // Persist latest live broker balance & back-calculate starting balance for auto-created accounts
+    const liveBal = parseNullableFloat(
+      body.accountBalance ?? incoming[incoming.length - 1]?.accountBalance
+    );
+    if (liveBal !== null && liveBal > 0) {
+      const nowIso = new Date().toISOString();
+      const roundedBal = Number(liveBal.toFixed(2));
+      db.prepare(
+        'UPDATE accounts SET broker_balance = ?, broker_balance_updated_at = ? WHERE id = ?'
+      ).run(roundedBal, nowIso, targetAccount.id);
+
+      // If account_size was auto-initialized from a handshake (never manually edited),
+      // back-calculate starting balance = liveBalance - sum(synced trades) so history isn't double-counted.
+      if (targetAccount.autoSized && (imported > 0 || updated > 0)) {
+        const pnlRow = db
+          .prepare('SELECT COALESCE(SUM(pnl_dollars), 0) AS total_pnl FROM trades WHERE account_id = ?')
+          .get(targetAccount.id);
+        const totalPnl = Number(pnlRow?.total_pnl || 0);
+        const inferredStart = Number((roundedBal - totalPnl).toFixed(2));
+        if (inferredStart > 0) {
+          db.prepare('UPDATE accounts SET account_size = ? WHERE id = ?').run(
+            inferredStart,
+            targetAccount.id
+          );
+        }
+      }
+      writeJsonMirror();
     }
 
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_sync_at', ?)").run(

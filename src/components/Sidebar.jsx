@@ -233,8 +233,20 @@ export default function Sidebar({
                       const eq = accountEquities[activeAccount.id];
                       const bal = eq ? eq.currentEquity : activeAccount.accountSize;
                       const pct = eq ? eq.growthPct : 0;
+                      const brokerBal = activeAccount.brokerBalance;
+                      const diff =
+                        brokerBal && brokerBal > 0
+                          ? Number((brokerBal - bal).toFixed(2))
+                          : 0;
+                      const hasDrift = brokerBal > 0 && Math.abs(diff) >= 0.5;
                       return (
-                        <span>
+                        <span
+                          title={
+                            brokerBal > 0
+                              ? `Journal: ${formatCompactMoney(bal)} | Live Broker: ${formatCompactMoney(brokerBal)}${hasDrift ? ` (Δ ${diff > 0 ? '+' : ''}$${diff.toFixed(2)})` : ''}`
+                              : undefined
+                          }
+                        >
                           {formatCompactMoney(bal)}{' '}
                           <span
                             className={
@@ -248,6 +260,11 @@ export default function Sidebar({
                             ({pct > 0 ? '+' : ''}
                             {pct.toFixed(1)}%)
                           </span>
+                          {hasDrift && (
+                            <span className="text-[#EC9B20] ml-1">
+                              · Broker {formatCompactMoney(brokerBal)}
+                            </span>
+                          )}
                         </span>
                       );
                     })()

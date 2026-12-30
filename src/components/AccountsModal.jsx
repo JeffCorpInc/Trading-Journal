@@ -221,7 +221,27 @@ export default function AccountsModal({
                           >
                             ({growthPct > 0 ? '+' : ''}
                             {growthPct.toFixed(1)}%)
-                          </span>{' '}
+                          </span>
+                          {acct.brokerBalance !== null &&
+                            acct.brokerBalance !== undefined &&
+                            acct.brokerBalance > 0 && (() => {
+                              const diff = Number((acct.brokerBalance - currentEq).toFixed(2));
+                              const hasDrift = Math.abs(diff) >= 0.5;
+                              return (
+                                <span
+                                  title={
+                                    hasDrift
+                                      ? `Live broker balance differs from journal equity by ${diff > 0 ? '+' : ''}$${diff.toFixed(2)} (check starting balance, payouts, or unsynced trades)`
+                                      : 'Matches live broker balance'
+                                  }
+                                  className={hasDrift ? 'text-[#EC9B20]' : 'text-[#5BB2C9]'}
+                                >
+                                  {' '}
+                                  · Broker {formatCompactMoney(acct.brokerBalance)}
+                                  {hasDrift ? ` (${diff > 0 ? '+' : ''}$${diff.toFixed(2)})` : ''}
+                                </span>
+                              );
+                            })()}{' '}
                           · Start {formatCompactMoney(acct.accountSize)} ·{' '}
                           {acct.defaultRiskPercent}% · {count}{' '}
                           {count === 1 ? 'trade' : 'trades'}

@@ -22,13 +22,19 @@ namespace cAlgo.Robots
         [Parameter("Sync Live Closes", DefaultValue = true)]
         public bool SyncLiveCloses { get; set; }
 
+        [Parameter("Auto Catch-Up Interval (sec)", DefaultValue = 60, MinValue = 0, MaxValue = 3600)]
+        public int CatchUpIntervalSeconds { get; set; }
+
         private static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         private readonly Dictionary<long, double> _initialSlCache = new Dictionary<long, double>();
+        private double _lastSyncedBalance = -1;
+        private int _lastHistoryCount = -1;
+        private bool _lastSyncOk = false;
 
         protected override void OnStart()
         {
-            Print("[TradeJournalSync v1.20] Connected -> {0} (Account: {1})", WebhookUrl, JournalAccountId);
-            SendAccountHandshake();
+            Print("[TradeJournalSync v1.30] Connected -> {0} (Account: {1})", WebhookUrl, JournalAccountId);
+            _lastSyncOk = SendAccountHandshake();
 
             // Cache initial SL for any already open positions
             foreach (var pos in Positions)
@@ -41,19 +47,31 @@ namespace cAlgo.Robots
             Positions.Modified += OnPositionModified;
             Positions.Closed += OnPositionClosed;
 
-            if (SyncHistoryDays > 0)
+            if (_lastSyncOk && SyncHistoryDays > 0)
             {
-                DateTime cutoff = Server.TimeInUtc.AddDays(-SyncHistoryDays);
-                int count = 0;
-                foreach (var trade in History)
+                _lastSyncOk = SyncRecentHistory();
+            }
+
+            if (CatchUpIntervalSeconds > 0)
+            {
+                Timer.Start(CatchUpIntervalSeconds);
+            }
+        }
+
+        // Periodic catch-up: automatically syncs missed trades & live balance when journal comes online
+        protected override void OnTimer()
+        {
+            bool balChanged = Math.Abs(Account.Balance - _lastSyncedBalance) >= 0.01;
+            bool histChanged = History.Count != _lastHistoryCount;
+
+            if (!_lastSyncOk || balChanged || histChanged)
+            {
+                bool ok = SendAccountHandshake();
+                if (ok && (!_lastSyncOk || histChanged) && SyncHistoryDays > 0)
                 {
-                    if (trade.ClosingTime >= cutoff)
-                    {
-                        SendHistoricalTrade(trade);
-                        count++;
-                    }
+                    ok = SyncRecentHistory();
                 }
-                Print("[TradeJournalSync] Historical sync checked {0} closed trades.", count);
+                _lastSyncOk = ok;
             }
         }
 
@@ -77,13 +95,23 @@ namespace cAlgo.Robots
         {
             if (!SyncLiveCloses) return;
             var pos = args.Position;
-            var sym = Symbols.GetSymbol(pos.SymbolName);
-            double lots = sym != null ? sym.VolumeInUnitsToQuantity(pos.VolumeInUnits) : pos.VolumeInUnits;
             double initialSl = _initialSlCache.ContainsKey(pos.Id)
                 ? _initialSlCache[pos.Id]
                 : (pos.StopLoss ?? 0);
 
-            SendPayload(
+            // Aggregate all partials for this PositionId from History when available
+            if (SyncPositionFromHistory(pos.Id, initialSl, pos.StopLoss ?? 0, pos.TakeProfit ?? 0))
+            {
+                _lastHistoryCount = History.Count;
+                _lastSyncedBalance = Account.Balance;
+                _lastSyncOk = true;
+                return;
+            }
+
+            var sym = Symbols.GetSymbol(pos.SymbolName);
+            double lots = sym != null ? sym.VolumeInUnitsToQuantity(pos.VolumeInUnits) : pos.VolumeInUnits;
+
+            _lastSyncOk = SendPayload(
                 ticketId: "CT-" + pos.Id,
                 symbol: pos.SymbolName,
                 side: pos.TradeType == TradeType.Buy ? "Long" : "Short",
@@ -99,32 +127,103 @@ namespace cAlgo.Robots
                 commission: pos.Commissions,
                 swap: pos.Swap
             );
+            if (_lastSyncOk)
+            {
+                _lastHistoryCount = History.Count;
+                _lastSyncedBalance = Account.Balance;
+            }
         }
 
-        private void SendHistoricalTrade(HistoricalTrade trade)
+        private bool SyncPositionFromHistory(long positionId, double initialSl, double slPrice, double tpPrice)
         {
-            var sym = Symbols.GetSymbol(trade.SymbolName);
-            double lots = sym != null ? sym.VolumeInUnitsToQuantity(trade.VolumeInUnits) : trade.VolumeInUnits;
+            var deals = new List<HistoricalTrade>();
+            foreach (var h in History)
+            {
+                if (h.PositionId == positionId) deals.Add(h);
+            }
+            if (deals.Count == 0) return false;
+            return SendAggregatedPosition(deals, initialSl, slPrice, tpPrice);
+        }
 
-            SendPayload(
-                ticketId: "CT-" + trade.PositionId,
-                symbol: trade.SymbolName,
-                side: trade.TradeType == TradeType.Buy ? "Long" : "Short",
-                openTime: trade.EntryTime,
-                closeTime: trade.ClosingTime,
-                entryPrice: trade.EntryPrice,
-                exitPrice: trade.ClosingPrice,
-                initialSl: 0,
-                slPrice: 0,
-                tpPrice: 0,
+        private bool SyncRecentHistory()
+        {
+            DateTime cutoff = Server.TimeInUtc.AddDays(-SyncHistoryDays);
+            var byPos = new Dictionary<long, List<HistoricalTrade>>();
+
+            foreach (var trade in History)
+            {
+                if (trade.ClosingTime < cutoff) continue;
+                if (!byPos.ContainsKey(trade.PositionId))
+                    byPos[trade.PositionId] = new List<HistoricalTrade>();
+                byPos[trade.PositionId].Add(trade);
+            }
+
+            bool allOk = true;
+            foreach (var kv in byPos)
+            {
+                double initSl = _initialSlCache.ContainsKey(kv.Key) ? _initialSlCache[kv.Key] : 0;
+                if (!SendAggregatedPosition(kv.Value, initSl, 0, 0))
+                {
+                    allOk = false;
+                    break; // Stop this cycle if journal server is offline
+                }
+            }
+
+            if (allOk)
+            {
+                _lastHistoryCount = History.Count;
+                _lastSyncedBalance = Account.Balance;
+                Print("[TradeJournalSync] Historical sync checked {0} positions.", byPos.Count);
+            }
+            return allOk;
+        }
+
+        private bool SendAggregatedPosition(List<HistoricalTrade> deals, double initialSl, double slPrice, double tpPrice)
+        {
+            var first = deals[0];
+            var sym = Symbols.GetSymbol(first.SymbolName);
+
+            DateTime openTime = first.EntryTime;
+            DateTime closeTime = first.ClosingTime;
+            double totalUnits = 0;
+            double weightedClose = 0;
+            double grossProfit = 0;
+            double commission = 0;
+            double swap = 0;
+
+            foreach (var d in deals)
+            {
+                if (d.EntryTime < openTime) openTime = d.EntryTime;
+                if (d.ClosingTime > closeTime) closeTime = d.ClosingTime;
+                totalUnits += d.VolumeInUnits;
+                weightedClose += d.ClosingPrice * d.VolumeInUnits;
+                grossProfit += d.GrossProfit;
+                commission += d.Commissions;
+                swap += d.Swap;
+            }
+
+            double exitPrice = totalUnits > 0 ? weightedClose / totalUnits : first.ClosingPrice;
+            double lots = sym != null ? sym.VolumeInUnitsToQuantity(totalUnits) : totalUnits;
+
+            return SendPayload(
+                ticketId: "CT-" + first.PositionId,
+                symbol: first.SymbolName,
+                side: first.TradeType == TradeType.Buy ? "Long" : "Short",
+                openTime: openTime,
+                closeTime: closeTime,
+                entryPrice: first.EntryPrice,
+                exitPrice: exitPrice,
+                initialSl: initialSl,
+                slPrice: slPrice,
+                tpPrice: tpPrice,
                 volume: lots,
-                profit: trade.GrossProfit,
-                commission: trade.Commissions,
-                swap: trade.Swap
+                profit: grossProfit,
+                commission: commission,
+                swap: swap
             );
         }
 
-        private void SendAccountHandshake()
+        private bool SendAccountHandshake()
         {
             try
             {
@@ -138,15 +237,22 @@ namespace cAlgo.Robots
                     Account.Balance
                 );
                 var content = new StringContent(json, Encoding.UTF8, "application/json");
-                _http.PostAsync(WebhookUrl, content).GetAwaiter().GetResult();
+                var response = _http.PostAsync(WebhookUrl, content).GetAwaiter().GetResult();
+                if (response.IsSuccessStatusCode)
+                {
+                    _lastSyncedBalance = Account.Balance;
+                    return true;
+                }
+                return false;
             }
             catch (Exception ex)
             {
                 Print("[TradeJournalSync] Handshake error: {0}", ex.Message);
+                return false;
             }
         }
 
-        private void SendPayload(string ticketId, string symbol, string side,
+        private bool SendPayload(string ticketId, string symbol, string side,
             DateTime openTime, DateTime closeTime,
             double entryPrice, double exitPrice, double initialSl, double slPrice, double tpPrice,
             double volume, double profit, double commission, double swap)
@@ -182,15 +288,15 @@ namespace cAlgo.Robots
                 if (response.IsSuccessStatusCode)
                 {
                     Print("[TradeJournalSync] Synced {0} ({1}) Net: {2:F2}", symbol, ticketId, profit + commission + swap);
+                    return true;
                 }
-                else
-                {
-                    Print("[TradeJournalSync] HTTP {0} for {1}", (int)response.StatusCode, ticketId);
-                }
+                Print("[TradeJournalSync] HTTP {0} for {1}", (int)response.StatusCode, ticketId);
+                return false;
             }
             catch (Exception ex)
             {
                 Print("[TradeJournalSync] Sync error: {0}", ex.Message);
+                return false;
             }
         }
 
@@ -201,6 +307,7 @@ namespace cAlgo.Robots
 
         protected override void OnStop()
         {
+            Timer.Stop();
             Positions.Opened -= OnPositionOpened;
             Positions.Modified -= OnPositionModified;
             Positions.Closed -= OnPositionClosed;

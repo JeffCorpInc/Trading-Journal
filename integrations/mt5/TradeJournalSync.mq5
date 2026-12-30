@@ -3,15 +3,19 @@
 //|                        medhi_jaff Local Trading Terminal (100% Free) |
 //+------------------------------------------------------------------+
 #property copyright "medhi_jaff Journal"
-#property version   "1.20"
+#property version   "1.30"
 #property strict
 
 input string InpWebhookUrl      = "http://127.0.0.1:3456/api/sync/webhook";
 input string InpAccountId       = "__ACCOUNT_ID__"; // Use "auto" to auto-create per MT5 login #
 input int    InpSyncHistoryDays = 30;      // Sync last N days on startup (0 = live only)
 input bool   InpSyncLiveCloses  = true;    // Auto-sync immediately on partial or full close
+input int    InpCatchUpSeconds  = 60;      // Auto catch-up interval in seconds (0 = off)
 
 const string SL_CACHE_FILE = "TradeJournalSync_SLCache.csv";
+double g_lastSyncedBalance = -1;
+int    g_lastSyncedDeals   = -1;
+bool   g_lastSyncOk        = false;
 
 //+------------------------------------------------------------------+
 //| Helper: Convert MT5 broker server time to true UTC ISO-8601      |
@@ -127,7 +131,7 @@ bool PostJsonToJournal(string payload, string tag)
    return false;
 }
 
-void SendAccountHandshake()
+bool SendAccountHandshake()
 {
    long login       = AccountInfoInteger(ACCOUNT_LOGIN);
    string broker    = AccountInfoString(ACCOUNT_COMPANY);
@@ -141,7 +145,9 @@ void SendAccountHandshake()
       isDemo ? "true" : "false",
       balance
    );
-   PostJsonToJournal(payload, StringFormat("Connected %s #%I64d", broker, login));
+   bool ok = PostJsonToJournal(payload, StringFormat("Connected %s #%I64d", broker, login));
+   if(ok) g_lastSyncedBalance = balance;
+   return ok;
 }
 
 //+------------------------------------------------------------------+
@@ -188,13 +194,13 @@ bool SendTradeToJournal(ulong posId, string symbol, string side,
 //+------------------------------------------------------------------+
 //| Aggregate all deals (including partials) for a Position ID       |
 //+------------------------------------------------------------------+
-void SyncPositionById(ulong posId)
+bool SyncPositionById(ulong posId)
 {
-   if(posId == 0) return;
-   if(!HistorySelectByPosition(posId)) return;
+   if(posId == 0) return true;
+   if(!HistorySelectByPosition(posId)) return true;
 
    int total = HistoryDealsTotal();
-   if(total < 2) return;
+   if(total < 2) return true;
 
    string symbol = "";
    string side = "";
@@ -221,7 +227,7 @@ void SyncPositionById(ulong posId)
       if(dealType != DEAL_TYPE_BUY && dealType != DEAL_TYPE_SELL) continue;
 
       symbol = HistoryDealGetString(dealTicket, DEAL_SYMBOL);
-      commission += HistoryDealGetDouble(dealTicket, DEAL_COMMISSION);
+      commission += HistoryDealGetDouble(dealTicket, DEAL_COMMISSION) + HistoryDealGetDouble(dealTicket, DEAL_FEE);
       swap       += HistoryDealGetDouble(dealTicket, DEAL_SWAP);
       profit     += HistoryDealGetDouble(dealTicket, DEAL_PROFIT);
 
@@ -253,7 +259,7 @@ void SyncPositionById(ulong posId)
       }
    }
 
-   if(!hasOut || symbol == "" || side == "") return;
+   if(!hasOut || symbol == "" || side == "") return true;
 
    double exitPrice = (closedVolume > 0) ? (exitWeightedSum / closedVolume) : 0;
    double cachedSl = 0, cachedTp = 0;
@@ -264,7 +270,7 @@ void SyncPositionById(ulong posId)
       if(cachedTp > 0 && tpPrice == 0) tpPrice = cachedTp;
    }
 
-   SendTradeToJournal(posId, symbol, side, openTime, closeTime,
+   return SendTradeToJournal(posId, symbol, side, openTime, closeTime,
                       entryPrice, exitPrice, initialSl, slPrice, tpPrice,
                       (closedVolume > 0 ? closedVolume : volumeIn),
                       profit, commission, swap);
@@ -273,12 +279,12 @@ void SyncPositionById(ulong posId)
 //+------------------------------------------------------------------+
 //| Sync historical closed positions from the last N days            |
 //+------------------------------------------------------------------+
-void SyncRecentHistory(int days)
+bool SyncRecentHistory(int days)
 {
-   if(days <= 0) return;
+   if(days <= 0) return true;
    datetime toTime   = TimeCurrent() + 86400;
    datetime fromTime = TimeCurrent() - (datetime)(days * 86400);
-   if(!HistorySelect(fromTime, toTime)) return;
+   if(!HistorySelect(fromTime, toTime)) return false;
 
    int total = HistoryDealsTotal();
    ulong seenPos[];
@@ -305,11 +311,22 @@ void SyncRecentHistory(int days)
       }
    }
 
+   bool allOk = true;
    for(int j = 0; j < ArraySize(seenPos); j++)
    {
-      SyncPositionById(seenPos[j]);
+      if(!SyncPositionById(seenPos[j]))
+      {
+         allOk = false;
+         break; // Stop retrying this cycle if journal server is offline
+      }
    }
-   PrintFormat("[TradeJournalSync] History check complete (%d positions scanned).", ArraySize(seenPos));
+   if(allOk)
+   {
+      g_lastSyncedDeals = total;
+      g_lastSyncedBalance = AccountInfoDouble(ACCOUNT_BALANCE);
+      PrintFormat("[TradeJournalSync] History check complete (%d positions scanned).", ArraySize(seenPos));
+   }
+   return allOk;
 }
 
 //+------------------------------------------------------------------+
@@ -317,14 +334,48 @@ void SyncRecentHistory(int days)
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   Print("[TradeJournalSync v1.20] Active -> ", InpWebhookUrl, " (Account: ", InpAccountId, ")");
-   SendAccountHandshake();
+   Print("[TradeJournalSync v1.30] Active -> ", InpWebhookUrl, " (Account: ", InpAccountId, ")");
+   g_lastSyncOk = SendAccountHandshake();
    CacheAllOpenPositions();
-   if(InpSyncHistoryDays > 0)
+   if(g_lastSyncOk && InpSyncHistoryDays > 0)
    {
-      SyncRecentHistory(InpSyncHistoryDays);
+      g_lastSyncOk = SyncRecentHistory(InpSyncHistoryDays);
+   }
+   if(InpCatchUpSeconds > 0)
+   {
+      EventSetTimer(InpCatchUpSeconds);
    }
    return(INIT_SUCCEEDED);
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+}
+
+//+------------------------------------------------------------------+
+//| Periodic catch-up: retries if journal was offline or balance moved|
+//+------------------------------------------------------------------+
+void OnTimer()
+{
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   int days = (InpSyncHistoryDays > 0) ? InpSyncHistoryDays : 7;
+   datetime toTime   = TimeCurrent() + 86400;
+   datetime fromTime = TimeCurrent() - (datetime)(days * 86400);
+   int dealsCount = HistorySelect(fromTime, toTime) ? HistoryDealsTotal() : g_lastSyncedDeals;
+
+   bool balChanged   = (MathAbs(bal - g_lastSyncedBalance) >= 0.01);
+   bool dealsChanged = (dealsCount != g_lastSyncedDeals);
+
+   if(!g_lastSyncOk || balChanged || dealsChanged)
+   {
+      bool ok = SendAccountHandshake();
+      if(ok && (!g_lastSyncOk || dealsChanged) && InpSyncHistoryDays > 0)
+      {
+         ok = SyncRecentHistory(InpSyncHistoryDays);
+      }
+      g_lastSyncOk = ok;
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -356,7 +407,7 @@ void OnTradeTransaction(const MqlTradeTransaction& trans,
       }
       else if(entryType == DEAL_ENTRY_OUT || entryType == DEAL_ENTRY_INOUT)
       {
-         SyncPositionById(posId);
+         g_lastSyncOk = SyncPositionById(posId);
       }
    }
 }
