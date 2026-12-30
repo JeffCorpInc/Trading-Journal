@@ -18,7 +18,7 @@ Write-Host "==> Preparing staging folder"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 if (Test-Path $zip)   { Remove-Item $zip -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
-foreach ($d in 'dist','server','shared','integrations') { Copy-Item $d (Join-Path $stage $d) -Recurse }
+foreach ($d in 'dist','server','shared','integrations','assets') { if (Test-Path $d) { Copy-Item $d (Join-Path $stage $d) -Recurse } }
 Copy-Item package.json, package-lock.json $stage
 
 Write-Host "==> Installing production dependencies only"
@@ -71,7 +71,7 @@ Set-Content (Join-Path $stage 'Start Trading Journal.bat') $launcher -Encoding A
 $shortcut = @'
 @echo off
 cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Trading Journal.lnk')); $s.TargetPath='%~dp0Start Trading Journal.bat'; $s.WorkingDirectory='%~dp0'; $s.WindowStyle=7; $s.IconLocation=\"$env:SystemRoot\System32\imageres.dll,144\"; $s.Save()"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Trading Journal.lnk')); $s.TargetPath='%~dp0Start Trading Journal.bat'; $s.WorkingDirectory='%~dp0'; $s.WindowStyle=7; $s.IconLocation='%~dp0assets\journal.ico,0'; $s.Save()"
 echo Desktop shortcut "Trading Journal" created.
 pause
 '@
