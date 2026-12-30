@@ -18,9 +18,10 @@ Track multiple portfolios with live **Updated Equity**, switch instantly between
   <a href="#-live-terminal-screenshots">🖼️ Screenshots</a> &nbsp;•&nbsp;
   <a href="#-core-features">✨ Features</a> &nbsp;•&nbsp;
   <a href="#-aladin-ai--local-trading-coach">🧠 ALADIN AI</a> &nbsp;•&nbsp;
-  <a href="#-how-auto-sync-works">⚡ Architecture</a> &nbsp;•&nbsp;
-  <a href="#-broker-setup-guides">🔌 Broker Sync</a> &nbsp;•&nbsp;
-  <a href="#-quick-start">🚀 Quick Start</a> &nbsp;•&nbsp;
+  <a href="#-how-auto-sync--aladin-ai-work">⚡ Architecture</a> &nbsp;•&nbsp;
+  <a href="#-broker-setup-guides-100-free-0-forever">🔌 Broker Sync</a> &nbsp;•&nbsp;
+  <a href="#-free-portable-download-no-install--no-ide--100-offline">📦 Portable Download</a> &nbsp;•&nbsp;
+  <a href="#-quick-start-developers">🚀 Quick Start</a> &nbsp;•&nbsp;
   <a href="#-keyboard-shortcuts">⌨️ Shortcuts</a>
 </p>
 
@@ -61,7 +62,7 @@ Track multiple portfolios with live **Updated Equity**, switch instantly between
 
 | Module | What It Gives You |
 | :--- | :--- |
-| 🧠 **ALADIN AI Coach & Vision** | 4-tab AI suite (**Overview · AI Chat · Presets · My Rules**) with a **0–100 Edge Score Bar**, 5 weighted pillars, 8 built-in + custom presets, **Gemini 3 Chart Vision**, **Offline Ollama**, inline journal screenshot display, **60s Mind Reset**, and **tab-isolated calming ambient soundscapes**. |
+| 🧠 **ALADIN AI Coach & Vision** | 4-tab AI suite (**Overview · AI Chat · Presets · My Rules**) with a **0–100 Edge Score Bar**, 5 weighted pillars, 8 built-in + custom presets, **Gemini 3 Chart Vision**, **Offline Ollama**, on-demand inline journal screenshot display, **60s Mind Reset**, and **tab-isolated calming ambient soundscapes**. |
 | 🏦 **Multi-Account Portfolios** | Separate isolated dashboards per account (`Personal`, `Funded`, `Evaluation`, `Demo`) + **`All Accounts`** view, live **Updated Equity**, and safe portfolio deletion with confirmation. |
 | 💱 **Global `RR / % / $` Switcher** | Instant 1-click unit conversion across every KPI, chart, calendar cell, pair pill, and table — with full **Commission & Swap** net vs. gross visibility. |
 | 📈 **Prop-Firm Analytics Hub** | 6 visual tabs inspired by **FTMO MetriX**, **TradeZella**, **Edgewonk**, and **TradesViz** — Equity + Peak, Outcome Bars, Session &times; Weekday Heatmap, Consistency Rule (`<= 35%`), and Gross vs. Net fee breakdown. |
@@ -208,7 +209,69 @@ flowchart LR
 
 ---
 
-## 🚀 Quick Start
+## 📦 Free Portable Download *(No Install · No IDE · 100% Offline)*
+
+The easiest way to run the journal on any **Windows 10/11 (64-bit)** PC. Node.js is bundled inside, so there is nothing to install.
+
+**➡️ Download: [`release/TradingJournal-Portable.zip`](release/TradingJournal-Portable.zip)** *(~45 MB — click the file, then the ⬇️ **Download raw file** button)*
+
+| Step | What to do |
+| :---: | :--- |
+| **1** | Right-click the zip → **Properties** → tick **Unblock** → **OK** *(prevents Windows warnings)* |
+| **2** | **Extract** it to a permanent folder, e.g. `Documents\TradingJournal` *(don't run it from inside the zip)* |
+| **3** | Double-click **`Create Desktop Shortcut.bat`** *(one time — adds a **Trading Journal** icon to your desktop)* |
+| **4** | Double-click **`Start Trading Journal.bat`** or the desktop icon → your browser opens **http://localhost:3456** |
+| **5** | To stop, close the minimized **Trading Journal Server** window on the taskbar |
+
+<details>
+<summary><b>📁 What's inside the zip &amp; where is my data?</b></summary>
+
+<br />
+
+| Item | Purpose |
+| :--- | :--- |
+| `Start Trading Journal.bat` | Starts the local server (minimized) and opens your browser. If it's already running, just opens the browser. |
+| `Create Desktop Shortcut.bat` | Creates a desktop icon pointing to the launcher. |
+| `READ ME FIRST.txt` | Quick offline setup guide. |
+| `node\` | Portable Node.js runtime — no system install required. |
+| `dist\`, `server\`, `shared\`, `node_modules\` | The pre-built app. |
+| `integrations\` | MT5 EA & cTrader cBot for free auto-sync. |
+| `data\` *(created on first run)* | **Your** trades database, JSON backup, AI settings, audio & screenshots. |
+
+- **Back up** the `data\` folder regularly — it's your entire journal.
+- **Upgrading:** stop the server, extract the new zip to a fresh folder, and copy your old `data\` folder into it.
+- The zip ships with an **empty journal** — no personal data is included.
+
+</details>
+
+<details>
+<summary><b>🛠️ Troubleshooting</b></summary>
+
+<br />
+
+- **"Windows protected your PC"** → click **More info → Run anyway** (or Unblock the zip before extracting).
+- **Browser doesn't open / page won't load** → open the minimized server window to read the error.
+- **Port 3456 already in use** → close the other app using it, or run `set PORT=4000` before the launcher in a command prompt.
+- **Mac / Linux** → use the developer Quick Start below.
+
+</details>
+
+<details>
+<summary><b>🔁 Rebuilding the portable zip (for maintainers)</b></summary>
+
+<br />
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1
+```
+
+Builds the frontend, installs production-only dependencies, bundles your local `node.exe`, writes the launchers, and outputs `release/TradingJournal-Portable.zip`.
+
+</details>
+
+---
+
+## 🚀 Quick Start *(Developers)*
 
 > [!IMPORTANT]
 > Requires **Node.js v22.5+** (uses Node's native `node:sqlite` — zero native C++ build tools needed).
@@ -224,7 +287,10 @@ npm run build
 npm start
 ```
 
-Open **http://localhost:3456** in your browser *(or double-click `start-journal.bat` on Windows)*.
+Open **http://localhost:3456** in your browser *(or double-click `launch-journal.bat` on Windows)*.
+
+> [!TIP]
+> **Run without an IDE:** double-click `launch-journal.bat` — it auto-installs/builds on first run, starts the server minimized in the background, and opens your browser. Right-click it → **Send to → Desktop (create shortcut)** for a one-click desktop icon.
 
 ### Upgrading Without Losing Your Data
 All personal data (trades, accounts, settings, AI API keys, uploaded screenshots, and custom audio) lives strictly inside `data/`, which is ignored by Git:
