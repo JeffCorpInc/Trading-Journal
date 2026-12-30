@@ -365,7 +365,7 @@ export default function FlexCardModal({
     drawRoundRect(ctx, lx + 20, ly + 20, 36, 36, 9);
     ctx.stroke();
 
-    ctx.font = '700 42px "Geist Mono", "JetBrains Mono", Consolas, monospace';
+    ctx.font = '700 42px "IBM Plex Sans", sans-serif';
     ctx.textBaseline = 'middle';
     const { prefix: brandPrefix, suffix: brandSuffix } = splitBrandName(brandName);
     ctx.fillStyle = '#F5F5F5';
@@ -377,7 +377,7 @@ export default function FlexCardModal({
     }
 
     // 7. Top-Right Status Pill Badge
-    ctx.font = '600 24px "Geist Mono", "JetBrains Mono", Consolas, monospace';
+    ctx.font = '600 24px "IBM Plex Mono", monospace';
     const badgeText = cardData.badge;
     const badgeW = Math.min(760, ctx.measureText(badgeText).width + 64);
     const bx = W - 88 - badgeW;
@@ -402,7 +402,7 @@ export default function FlexCardModal({
     ctx.save();
     ctx.shadowColor = glowColor;
     ctx.shadowBlur = 42;
-    ctx.font = '700 162px "Geist Mono", "JetBrains Mono", Consolas, monospace';
+    ctx.font = '700 162px "IBM Plex Mono", monospace';
     ctx.fillStyle = accent;
     ctx.fillText(cardData.hero, 88, 410);
     ctx.restore();
@@ -410,7 +410,7 @@ export default function FlexCardModal({
     // 9. Sub-Metric Pill (e.g. +$2,700 · +5.40%)
     if (cardData.subBadges.length > 0) {
       const subText = cardData.subBadges.join('  ·  ');
-      ctx.font = '600 32px "Geist Mono", "JetBrains Mono", Consolas, monospace';
+      ctx.font = '600 32px "IBM Plex Mono", monospace';
       const sw = ctx.measureText(subText).width + 54;
       const sx = 88;
       const sy = 516;
@@ -509,11 +509,11 @@ export default function FlexCardModal({
         ctx.lineTo(cx - 24, barY + 150);
         ctx.stroke();
       }
-      ctx.font = '600 22px "Geist Mono", "JetBrains Mono", Consolas, monospace';
+      ctx.font = '600 22px "IBM Plex Sans", sans-serif';
       ctx.fillStyle = theme.labelColor;
       ctx.fillText(st.label, cx, barY + 68);
 
-      ctx.font = '600 34px "Geist Mono", "JetBrains Mono", Consolas, monospace';
+      ctx.font = '600 34px "IBM Plex Mono", monospace';
       ctx.fillStyle = theme.valueColor;
       const valStr =
         String(st.value).length > 15
@@ -566,7 +566,7 @@ export default function FlexCardModal({
       aria-modal="true"
       aria-labelledby="flex-card-title"
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-modal)] bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 font-mono"
+      className="fixed inset-0 z-[var(--z-modal)] bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}

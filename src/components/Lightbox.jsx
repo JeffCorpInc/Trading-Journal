@@ -27,7 +27,7 @@ export default function Lightbox({ state, onClose, onChangeIndex }) {
       aria-modal="true"
       aria-label={`${state.title} screenshot viewer`}
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-lightbox)] bg-black/92 backdrop-blur-xs flex flex-col items-center justify-center p-4 font-mono"
+      className="fixed inset-0 z-[var(--z-lightbox)] bg-black/92 backdrop-blur-xs flex flex-col items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}

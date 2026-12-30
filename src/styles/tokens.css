@@ -5,9 +5,9 @@
 :root {
   color-scheme: dark;
 
-  /* 1. Full-Interface Monospace Typography */
-  --font-mono: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-sans: var(--font-mono);
+  /* 1. Institutional Quant-Desk Typography: IBM Plex Sans (UI) + IBM Plex Mono (Data) */
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* 2. Monochromatic Carbon & Matte Neutral Grayscale Surfaces */
   --bg-canvas: #0a0a0a;

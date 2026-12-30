@@ -6,8 +6,8 @@
 @layer base {
   html,
   body {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums slashed-zero;
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     scroll-behavior: smooth;
@@ -20,14 +20,20 @@
     overflow-x: hidden;
   }
 
-  .font-sans,
-  .font-mono {
+  .font-sans {
+    font-family: var(--font-sans);
+  }
+
+  .font-mono,
+  code,
+  kbd,
+  pre {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums slashed-zero;
   }
 
   .tabular-nums {
-    font-variant-numeric: tabular-nums slashed-zero;
+    font-variant-numeric: tabular-nums;
   }
 
   :focus-visible {
@@ -85,10 +91,46 @@
   animation: modalScaleIn var(--duration-normal) var(--ease-out) both;
 }
 
+/* ALADIN AI — Subtle Breathing Orb & Calming Audio Equalizer (Root Obsidian + #5BB2C9 Blue) */
+@keyframes aladinOrbBreathe {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 12px rgba(91, 178, 201, 0.22);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 22px rgba(91, 178, 201, 0.45);
+  }
+}
+
+@keyframes aladinEqBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.aladin-orb-idle {
+  box-shadow: 0 0 10px rgba(91, 178, 201, 0.16);
+}
+
+.aladin-orb-active {
+  animation: aladinOrbBreathe 2.6s ease-in-out infinite;
+}
+
+.aladin-eq-bar {
+  transform-origin: bottom center;
+  animation: aladinEqBar 1.3s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-view-enter,
   .animate-drawer-enter,
-  .animate-modal-enter {
+  .animate-modal-enter,
+  .aladin-orb-active,
+  .aladin-eq-bar {
     animation: none !important;
   }
 }

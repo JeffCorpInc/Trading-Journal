@@ -20,13 +20,14 @@ function formatCompactMoney(val) {
 export default function AccountsModal({
   open,
   accounts = [],
+  accountEquities = {},
   trades = [],
   activeAccountId,
   onClose,
   onSelectAccount,
   onCreateAccount,
   onUpdateAccount,
-  onDeleteAccount,
+  onRequestDeleteAccount,
 }) {
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
@@ -37,12 +38,10 @@ export default function AccountsModal({
   const [color, setColor] = useState('#12B67F');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   useEffect(() => {
     if (!open) return;
     resetForm();
-    setConfirmDeleteId(null);
   }, [open]);
 
   if (!open) return null;
@@ -67,7 +66,6 @@ export default function AccountsModal({
     setDefaultRiskPercent(String(acct.defaultRiskPercent));
     setColor(acct.color || '#5BB2C9');
     setError('');
-    setConfirmDeleteId(null);
   }
 
   async function handleSubmit(e) {
@@ -112,20 +110,6 @@ export default function AccountsModal({
     }
   }
 
-  async function handleConfirmDelete(id, mode) {
-    setSaving(true);
-    setError('');
-    try {
-      await onDeleteAccount(id, mode);
-      setConfirmDeleteId(null);
-      if (editingId === id) resetForm();
-    } catch (err) {
-      setError(err.message || 'Could not delete account.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
   const countTradesFor = (acctId) =>
     trades.filter((t) => t.accountId === acctId).length;
 
@@ -135,7 +119,7 @@ export default function AccountsModal({
       aria-modal="true"
       aria-labelledby="accounts-modal-title"
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-modal)] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 font-mono"
+      className="fixed inset-0 z-[var(--z-modal)] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -178,7 +162,9 @@ export default function AccountsModal({
             {accounts.map((acct) => {
               const count = countTradesFor(acct.id);
               const isActive = activeAccountId === acct.id;
-              const isDeleting = confirmDeleteId === acct.id;
+              const eq = accountEquities[acct.id];
+              const currentEq = eq ? eq.currentEquity : acct.accountSize;
+              const growthPct = eq ? eq.growthPct : 0;
 
               return (
                 <div
@@ -220,8 +206,25 @@ export default function AccountsModal({
                           )}
                         </div>
                         <div className="text-[11px] text-[#7A7A7A] mt-0.5">
-                          {formatCompactMoney(acct.accountSize)} · {acct.defaultRiskPercent}% risk ·{' '}
-                          {count} {count === 1 ? 'trade' : 'trades'}
+                          Equity{' '}
+                          <strong className="text-[#E5E5E5]">
+                            {formatCompactMoney(currentEq)}
+                          </strong>{' '}
+                          <span
+                            className={
+                              growthPct > 0
+                                ? 'text-[#12B67F]'
+                                : growthPct < 0
+                                ? 'text-[#E86D69]'
+                                : 'text-[#696969]'
+                            }
+                          >
+                            ({growthPct > 0 ? '+' : ''}
+                            {growthPct.toFixed(1)}%)
+                          </span>{' '}
+                          · Start {formatCompactMoney(acct.accountSize)} ·{' '}
+                          {acct.defaultRiskPercent}% · {count}{' '}
+                          {count === 1 ? 'trade' : 'trades'}
                         </div>
                       </div>
                     </button>
@@ -229,19 +232,18 @@ export default function AccountsModal({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        title="Edit account"
+                        title="Edit portfolio"
                         onClick={() => startEdit(acct)}
                         className="p-1.5 rounded-[5px] text-[#8A8A8A] hover:text-[#F5F5F5] hover:bg-[#262626] cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
-                      {accounts.length > 1 && (
+                      {onRequestDeleteAccount && (
                         <button
                           type="button"
-                          title="Delete account"
-                          onClick={() =>
-                            setConfirmDeleteId(isDeleting ? null : acct.id)
-                          }
+                          title="Delete portfolio"
+                          aria-label={`Delete ${acct.name}`}
+                          onClick={() => onRequestDeleteAccount(acct)}
                           className="p-1.5 rounded-[5px] text-[#8A8A8A] hover:text-[#E86D69] hover:bg-[#281414] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -249,49 +251,6 @@ export default function AccountsModal({
                       )}
                     </div>
                   </div>
-
-                  {isDeleting && (
-                    <div className="mt-2.5 pt-2.5 border-t border-[#242424] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="text-[#E86D69]">
-                        {count > 0
-                          ? `Delete "${acct.name}" (${count} trades)?`
-                          : `Delete "${acct.name}"?`}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {count > 0 ? (
-                          <>
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              disabled={saving}
-                              onClick={() => handleConfirmDelete(acct.id, 'reassign')}
-                            >
-                              Move Trades
-                            </Button>
-                            <Button
-                              variant="danger"
-                              size="xs"
-                              disabled={saving}
-                              onClick={() =>
-                                handleConfirmDelete(acct.id, 'delete-trades')
-                              }
-                            >
-                              Delete All
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            variant="danger"
-                            size="xs"
-                            disabled={saving}
-                            onClick={() => handleConfirmDelete(acct.id, 'reassign')}
-                          >
-                            Confirm Delete
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })}

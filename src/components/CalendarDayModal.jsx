@@ -13,6 +13,7 @@ import { PositionBadge, ResultBadge, SymbolChip } from './Badge';
 import { Button, EmptyState } from './ui/Primitives';
 import {
   DEFAULT_UNIT_SETTINGS,
+  computeFeeSummary,
   computeSummaryKPIs,
   formatAxisMetric,
   formatDisplayDateWithWeekday,
@@ -24,7 +25,7 @@ import {
 const AXIS_TICK = {
   fill: '#696969',
   fontSize: 10,
-  fontFamily: '"Geist Mono", "JetBrains Mono", monospace',
+  fontFamily: '"IBM Plex Mono", monospace',
 };
 
 function formatReadableDate(iso) {
@@ -60,6 +61,7 @@ export default function CalendarDayModal({
   onEditTrade,
   onNewTrade,
   onOpenFlexCard,
+  onAskAladin,
 }) {
   useEffect(() => {
     if (!open) return;
@@ -99,14 +101,9 @@ export default function CalendarDayModal({
     return points;
   }, [trades, unit, settings]);
 
-  const totalFees = useMemo(
-    () =>
-      trades.reduce(
-        (sum, t) =>
-          sum + Math.abs(Number(t.commission || 0)) + Math.abs(Number(t.swap || 0)),
-        0
-      ),
-    [trades]
+  const feeSummary = useMemo(
+    () => computeFeeSummary(trades, settings),
+    [trades, settings]
   );
 
   if (!open || !isoDate) return null;
@@ -114,7 +111,8 @@ export default function CalendarDayModal({
   const isPositiveDay = kpis.netRR > 0;
   const isNegativeDay = kpis.netRR < 0;
   const curveColor = isNegativeDay ? '#E86D69' : '#12B67F';
-  const grossPnl = kpis.grossGain - kpis.grossLoss;
+  const grossPnl =
+    unit === 'usd' ? feeSummary.grossDollars : kpis.grossGain - kpis.grossLoss;
 
   return (
     <div
@@ -122,7 +120,7 @@ export default function CalendarDayModal({
       aria-modal="true"
       aria-labelledby="day-modal-title"
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-modal)] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 font-mono"
+      className="fixed inset-0 z-[var(--z-modal)] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -156,6 +154,38 @@ export default function CalendarDayModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {trades.length > 0 && onAskAladin && (
+              <button
+                type="button"
+                onClick={() => {
+                  const dateLabel = formatReadableDate(isoDate);
+                  const summaryLines = trades
+                    .map(
+                      (t) =>
+                        `${t.asset} (${t.position || '-'}, ${t.result || '-'}, ${formatMetric(
+                          getTradeMetricValue(t, unit, settings),
+                          unit
+                        )}, ${t.session || 'No session'}, emotions: ${t.emotions || 'none'})`
+                    )
+                    .join('; ');
+                  onClose();
+                  onAskAladin({
+                    trade: trades[0] || null,
+                    topic: 'review',
+                    label: `Debrief Day · ${dateLabel}`,
+                    prompt: `Debrief my entire trading day on ${dateLabel} (${trades.length} trade(s), Net ${formatMetric(
+                      kpis.netRR,
+                      unit,
+                      2
+                    )}): ${summaryLines}. Evaluate my sequence of executions, emotional control, risk management, and what I should carry into my next session.`,
+                  });
+                }}
+                className="h-7 px-2.5 rounded-[6px] bg-[#14232C] hover:bg-[#1B303C] border border-[#2A4B5E] text-[11px] font-medium text-[#8FE0F4] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#5BB2C9]" />
+                <span>Debrief with ALADIN</span>
+              </button>
+            )}
             <Button
               variant="secondary"
               size="xs"
@@ -316,17 +346,26 @@ export default function CalendarDayModal({
 
                   {/* Col 4 */}
                   <div className="px-3 py-1 flex flex-col gap-4">
-                    <div>
+                    <div
+                      title={`Commissions: ${formatMetric(
+                        feeSummary.totalCommission,
+                        'usd',
+                        2
+                      )} · Swaps: ${formatMetric(feeSummary.totalSwap, 'usd', 2)}`}
+                    >
                       <div className="text-[10.5px] text-[#7A7A7A]">
-                        {totalFees > 0 ? 'Commissions' : 'Avg / trade'}
+                        Comm &amp; Swap
                       </div>
-                      <div className="text-sm font-bold text-[#F5F5F5] mt-1">
-                        {totalFees > 0
-                          ? `$${totalFees.toLocaleString('en-US', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}`
-                          : formatMetric(kpis.avgRR, unit, 2)}
+                      <div
+                        className={`text-sm font-bold mt-1 ${
+                          feeSummary.totalFees < 0
+                            ? 'text-[#E86D69]'
+                            : feeSummary.totalFees > 0
+                            ? 'text-[#12B67F]'
+                            : 'text-[#8A8A8A]'
+                        }`}
+                      >
+                        {formatMetric(feeSummary.totalFees, 'usd', 2)}
                       </div>
                     </div>
                     <div>

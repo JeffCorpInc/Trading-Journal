@@ -25,6 +25,7 @@ export default function CalendarView({
   trades,
   onEditTrade,
   onNewTrade,
+  onAskAladin,
   embedded = false,
   unit = 'rr',
   settings = DEFAULT_UNIT_SETTINGS,
@@ -133,7 +134,7 @@ export default function CalendarView({
   const selectedDayTrades = selectedIso ? tradesByDate.get(selectedIso) || [] : [];
 
   return (
-    <div className="flex flex-col gap-3.5 font-mono">
+    <div className="flex flex-col gap-3.5">
       {/* Standalone Filter Bar */}
       {!embedded && (
         <div className="bg-[#171717] border border-[#242424] rounded-[8px] px-4 py-2.5">
@@ -423,6 +424,7 @@ export default function CalendarView({
         settings={settings}
         onClose={() => setDayModalOpen(false)}
         onEditTrade={onEditTrade}
+        onAskAladin={onAskAladin}
         onOpenFlexCard={(m) => {
           setFlexInitialMode(m || 'day');
           setFlexModalOpen(true);

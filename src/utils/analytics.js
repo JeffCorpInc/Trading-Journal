@@ -877,3 +877,95 @@ export function computeTargetVsAchievedSeries(trades) {
       achievedRR: Number(Number(t.rrAchieved).toFixed(2)),
     }));
 }
+
+/**
+ * Computes live updated equity for a single account:
+ * Current Equity = Starting Account Size + Realized Net Profit ($)
+ */
+export function computeAccountEquity(account, allTrades = []) {
+  const startBalance = Number(account?.accountSize || 0);
+  const acctTrades = account?.id
+    ? allTrades.filter((t) => t.accountId === account.id)
+    : allTrades;
+  const acctSettings = {
+    accountSize: startBalance > 0 ? startBalance : DEFAULT_UNIT_SETTINGS.accountSize,
+    defaultRiskPercent: Number(account?.defaultRiskPercent || 1),
+  };
+  const netDollars = acctTrades.reduce(
+    (sum, t) => sum + (getTradeMetricValue(t, 'usd', acctSettings) ?? 0),
+    0
+  );
+  const currentEquity = startBalance + netDollars;
+  const growthPct = startBalance > 0 ? (netDollars / startBalance) * 100 : 0;
+  return {
+    startBalance: Number(startBalance.toFixed(2)),
+    netDollars: Number(netDollars.toFixed(2)),
+    currentEquity: Number(currentEquity.toFixed(2)),
+    growthPct: Number(growthPct.toFixed(2)),
+    tradesCount: acctTrades.length,
+  };
+}
+
+/**
+ * Computes live updated equity for either the active account or All Accounts combined.
+ */
+export function computePortfolioEquity(accounts = [], allTrades = [], activeAccountId = 'all') {
+  if (activeAccountId && activeAccountId !== 'all') {
+    const acct = accounts.find((a) => a.id === activeAccountId) || accounts[0];
+    if (acct) return computeAccountEquity(acct, allTrades);
+  }
+  let startBalance = 0;
+  let netDollars = 0;
+  let tradesCount = 0;
+  for (const acct of accounts) {
+    const eq = computeAccountEquity(acct, allTrades);
+    startBalance += eq.startBalance;
+    netDollars += eq.netDollars;
+    tradesCount += eq.tradesCount;
+  }
+  const currentEquity = startBalance + netDollars;
+  const growthPct = startBalance > 0 ? (netDollars / startBalance) * 100 : 0;
+  return {
+    startBalance: Number(startBalance.toFixed(2)),
+    netDollars: Number(netDollars.toFixed(2)),
+    currentEquity: Number(currentEquity.toFixed(2)),
+    growthPct: Number(growthPct.toFixed(2)),
+    tradesCount,
+  };
+}
+
+/**
+ * Computes Gross P&L vs. Net P&L and broker fee totals (Commissions + Swaps).
+ * Note: pnlDollars on broker-synced trades is already Net (gross + commission + swap),
+ * where commission is negative (cost) and swap is signed (negative debit or positive credit).
+ */
+export function computeFeeSummary(trades = [], settings = DEFAULT_UNIT_SETTINGS) {
+  let totalCommission = 0;
+  let totalSwap = 0;
+  let netDollars = 0;
+
+  for (const t of trades) {
+    const comm = Number(t.commission || 0);
+    const swp = Number(t.swap || 0);
+    if (Number.isFinite(comm)) totalCommission += comm;
+    if (Number.isFinite(swp)) totalSwap += swp;
+    netDollars += getTradeMetricValue(t, 'usd', settings) ?? 0;
+  }
+
+  const totalFees = totalCommission + totalSwap;
+  const grossDollars = netDollars - totalFees;
+  const feeDragPct =
+    grossDollars > 0 && totalFees < 0
+      ? Number(((Math.abs(totalFees) / grossDollars) * 100).toFixed(1))
+      : 0;
+
+  return {
+    totalCommission: Number(totalCommission.toFixed(2)),
+    totalSwap: Number(totalSwap.toFixed(2)),
+    totalFees: Number(totalFees.toFixed(2)),
+    netDollars: Number(netDollars.toFixed(2)),
+    grossDollars: Number(grossDollars.toFixed(2)),
+    feeDragPct,
+    hasFees: Math.abs(totalCommission) > 0.001 || Math.abs(totalSwap) > 0.001,
+  };
+}

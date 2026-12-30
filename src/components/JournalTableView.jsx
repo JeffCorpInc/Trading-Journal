@@ -193,7 +193,7 @@ export default function JournalTableView({
   const isFiltered = activeChips.length > 0;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3 font-mono">
+    <div className="flex-1 min-h-0 flex flex-col gap-3">
       {/* Pinned Top Controls (Never scrolls away) */}
       <div className="shrink-0 flex flex-col gap-3">
         {/* Row 1: Pair Watchlist Pills */}
@@ -412,7 +412,7 @@ export default function JournalTableView({
                         onClick={() => onEditTrade(trade)}
                         className="group hover:bg-[#1D1D1D] cursor-pointer transition-colors"
                       >
-                        <td className="py-2.5 px-3 text-[#A1A1AA] whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-mono text-[#A1A1AA] whitespace-nowrap">
                           {trade.dateStart ? (
                             formatDisplayDate(trade.dateStart)
                           ) : (
@@ -495,10 +495,20 @@ export default function JournalTableView({
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           {(() => {
                             const metricVal = getTradeMetricValue(trade, unit, settings);
+                            const comm = Number(trade.commission || 0);
+                            const swp = Number(trade.swap || 0);
+                            const fees = comm + swp;
+                            const hasFees = Math.abs(comm) > 0.001 || Math.abs(swp) > 0.001;
+                            const feeTooltip = hasFees
+                              ? `Comm: ${formatMetric(comm, 'usd', 2)} · Swap: ${formatMetric(swp, 'usd', 2)}`
+                              : undefined;
                             return (
-                              <div className="flex flex-col items-end leading-tight">
+                              <div
+                                title={feeTooltip}
+                                className="flex flex-col items-end leading-tight"
+                              >
                                 <span
-                                  className={`font-semibold ${
+                                  className={`font-semibold font-mono ${
                                     metricVal > 0
                                       ? 'text-[#12B67F]'
                                       : metricVal < 0
@@ -510,21 +520,24 @@ export default function JournalTableView({
                                     ? formatMetric(metricVal, unit, 2)
                                     : '-'}
                                 </span>
-                                {unit === 'rr' &&
+                                {unit === 'usd' && hasFees ? (
+                                  <span className="text-[10px] text-[#7A7A7A]">
+                                    fee {formatMetric(fees, 'usd', 2)}
+                                  </span>
+                                ) : unit === 'rr' &&
                                   trade.targetRR !== null &&
                                   trade.targetRR !== '' &&
-                                  trade.targetRR !== undefined && (
-                                    <span className="text-[10px] text-[#5C5C5C]">
-                                      tgt {formatNumber(trade.targetRR, 1)}R
-                                    </span>
-                                  )}
-                                {unit !== 'rr' &&
+                                  trade.targetRR !== undefined ? (
+                                  <span className="text-[10px] text-[#5C5C5C]">
+                                    tgt {formatNumber(trade.targetRR, 1)}R
+                                  </span>
+                                ) : unit !== 'rr' &&
                                   trade.rrAchieved !== null &&
-                                  trade.rrAchieved !== '' && (
-                                    <span className="text-[10px] text-[#5C5C5C]">
-                                      {formatMetric(trade.rrAchieved, 'rr', 1)}
-                                    </span>
-                                  )}
+                                  trade.rrAchieved !== '' ? (
+                                  <span className="text-[10px] text-[#5C5C5C]">
+                                    {formatMetric(trade.rrAchieved, 'rr', 1)}
+                                  </span>
+                                ) : null}
                               </div>
                             );
                           })()}

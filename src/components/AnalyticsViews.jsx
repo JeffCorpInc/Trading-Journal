@@ -29,6 +29,7 @@ import {
   computeCategoryBreakdown,
   computeDirectionBreakdown,
   computeEdgeAndLeak,
+  computeFeeSummary,
   computeMonthlyRRSeries,
   computePropFirmRiskMetrics,
   computeRRDistributionSeries,
@@ -39,6 +40,7 @@ import {
   computeTargetVsAchievedSeries,
   computeTradeByTradeSeries,
   computeWeeklyRRSeries,
+  formatAccountSize,
   formatAxisMetric,
   formatMetric,
   formatNumber,
@@ -48,13 +50,13 @@ import {
 const AXIS_TICK_STYLE = {
   fill: '#696969',
   fontSize: 10,
-  fontFamily: '"Geist Mono", "JetBrains Mono", monospace',
+  fontFamily: '"IBM Plex Mono", monospace',
 };
 
 function FinancialTooltip({ active, payload, label, valueFormatter }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[#141414] border border-[#2C2C2C] rounded-[6px] px-3 py-2 shadow-[var(--shadow-popover)] font-mono text-xs">
+    <div className="bg-[#141414] border border-[#2C2C2C] rounded-[6px] px-3 py-2 shadow-[var(--shadow-popover)] text-xs">
       {label && (
         <div className="text-[11px] text-[#8A8A8A] mb-1 pb-1 border-b border-[#222222]">
           {label}
@@ -74,7 +76,7 @@ function FinancialTooltip({ active, payload, label, valueFormatter }) {
                 />
                 <span>{nameStr}</span>
               </span>
-              <span className="font-semibold text-[#F5F5F5]">{valStr}</span>
+              <span className="font-semibold font-mono text-[#F5F5F5]">{valStr}</span>
             </div>
           );
         })}
@@ -90,10 +92,12 @@ export function CockpitView({
   trades,
   unit = 'rr',
   settings = DEFAULT_UNIT_SETTINGS,
+  portfolioEquity = null,
   brandName = 'medhi_jaff',
   accountName = 'Main Account',
   onEditTrade,
   onNewTrade,
+  onAskAladin,
 }) {
   const [pairFilter, setPairFilter] = useState('');
   const [timeFilter, setTimeFilter] = useState('all'); // 'all' | '30d' | '90d'
@@ -122,6 +126,10 @@ export function CockpitView({
   const kpis = useMemo(
     () => computeSummaryKPIs(scopedTrades, unit, settings),
     [scopedTrades, unit, settings]
+  );
+  const feeSummary = useMemo(
+    () => computeFeeSummary(scopedTrades, settings),
+    [scopedTrades, settings]
   );
   const equitySeries = useMemo(
     () => computeRealizedGainSeries(scopedTrades, unit, settings),
@@ -156,7 +164,7 @@ export function CockpitView({
   const isFiltered = Boolean(pairFilter || timeFilter !== 'all');
 
   return (
-    <div className="flex flex-col gap-4 font-mono">
+    <div className="flex flex-col gap-4">
       {/* Minimal Filter Bar: Pair + Timeframe */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -202,19 +210,87 @@ export function CockpitView({
         </span>
       </div>
 
-      {/* 4 Essential KPIs Strip */}
+      {/* 5 Essential KPIs Strip (Dedicated Updated Equity + 4 Performance Metrics) */}
       <section
         aria-label="Key trading performance metrics"
-        className="bg-[#171717] border border-[#242424] rounded-[8px] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#202020]"
+        className="bg-[#171717] border border-[#242424] rounded-[8px] grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[#202020]"
       >
-        {/* KPI 1: NET P&L + Long vs Short */}
+        {/* KPI 1: UPDATED / CURRENT EQUITY (Dedicated Separate Parameter) */}
+        <div className="p-4 flex flex-col justify-between gap-3">
+          <div className="text-[10.5px] uppercase tracking-wider text-[#696969]">
+            UPDATED EQUITY
+          </div>
+          <div>
+            <div className="text-2xl font-bold font-mono text-[#F5F5F5] leading-none">
+              {formatAccountSize(
+                portfolioEquity?.currentEquity ?? settings.accountSize
+              )}
+            </div>
+            <div className="text-xs text-[#7A7A7A] mt-1.5">
+              Start {formatAccountSize(portfolioEquity?.startBalance ?? settings.accountSize)}
+            </div>
+          </div>
+          <div className="flex flex-col gap-1 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[#7A7A7A]">Net P&amp;L</span>
+              <span
+                className={`font-medium ${
+                  (portfolioEquity?.netDollars ?? 0) > 0
+                    ? 'text-[#12B67F]'
+                    : (portfolioEquity?.netDollars ?? 0) < 0
+                    ? 'text-[#E86D69]'
+                    : 'text-[#A1A1AA]'
+                }`}
+              >
+                {formatMetric(portfolioEquity?.netDollars ?? 0, 'usd', 2)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#7A7A7A]">Growth</span>
+              <span
+                className={`font-medium ${
+                  (portfolioEquity?.growthPct ?? 0) > 0
+                    ? 'text-[#12B67F]'
+                    : (portfolioEquity?.growthPct ?? 0) < 0
+                    ? 'text-[#E86D69]'
+                    : 'text-[#A1A1AA]'
+                }`}
+              >
+                {formatMetric(portfolioEquity?.growthPct ?? 0, 'pct', 1)}
+              </span>
+            </div>
+            <div
+              title={`Commissions: ${formatMetric(
+                feeSummary.totalCommission,
+                'usd',
+                2
+              )} · Swaps: ${formatMetric(feeSummary.totalSwap, 'usd', 2)}`}
+              className="flex items-center justify-between"
+            >
+              <span className="text-[#7A7A7A]">Comm &amp; Swap</span>
+              <span
+                className={
+                  feeSummary.totalFees < 0
+                    ? 'text-[#E86D69]'
+                    : feeSummary.totalFees > 0
+                    ? 'text-[#12B67F]'
+                    : 'text-[#696969]'
+                }
+              >
+                {formatMetric(feeSummary.totalFees, 'usd', 2)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 2: NET P&L + Long vs Short */}
         <div className="p-4 flex flex-col justify-between gap-3">
           <div className="text-[10.5px] uppercase tracking-wider text-[#696969]">
             {unitMeta.netTitle}
           </div>
           <div>
             <div
-              className={`text-2xl font-bold leading-none ${
+              className={`text-2xl font-bold font-mono leading-none ${
                 kpis.netRR >= 0 ? 'text-[#12B67F]' : 'text-[#E86D69]'
               }`}
             >
@@ -268,7 +344,7 @@ export function CockpitView({
             WIN RATE
           </div>
           <div>
-            <div className="text-2xl font-bold text-[#F5F5F5] leading-none">
+            <div className="text-2xl font-bold font-mono text-[#F5F5F5] leading-none">
               {formatNumber(kpis.winRateExBE, 1)}%
             </div>
             <div className="text-xs text-[#7A7A7A] mt-1.5">
@@ -299,7 +375,7 @@ export function CockpitView({
             PROFIT FACTOR
           </div>
           <div>
-            <div className="text-2xl font-bold text-[#F5F5F5] leading-none">
+            <div className="text-2xl font-bold font-mono text-[#F5F5F5] leading-none">
               {kpis.profitFactor === Infinity
                 ? 'Inf'
                 : kpis.totalTrades === 0
@@ -330,7 +406,7 @@ export function CockpitView({
             {unitMeta.avgTitle}
           </div>
           <div>
-            <div className="text-2xl font-bold text-[#F5F5F5] leading-none">
+            <div className="text-2xl font-bold font-mono text-[#F5F5F5] leading-none">
               {formatMetric(kpis.avgRR, unit, 2)}
             </div>
             <div className="text-xs text-[#7A7A7A] mt-1.5">Per trade average</div>
@@ -374,12 +450,22 @@ export function CockpitView({
               <div className="text-[10.5px] uppercase tracking-wider text-[#696969]">
                 {unitMeta.equityTitle}
               </div>
-              <div
-                className={`text-lg font-bold mt-1 ${
-                  kpis.netRR >= 0 ? 'text-[#12B67F]' : 'text-[#E86D69]'
-                }`}
-              >
-                {formatMetric(kpis.netRR, unit, 2)}
+              <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
+                <span
+                  className={`text-lg font-bold ${
+                    kpis.netRR >= 0 ? 'text-[#12B67F]' : 'text-[#E86D69]'
+                  }`}
+                >
+                  {formatMetric(kpis.netRR, unit, 2)}
+                </span>
+                {portfolioEquity && (
+                  <span className="text-[11px] text-[#7A7A7A]">
+                    Equity{' '}
+                    <strong className="text-[#CFCFCF]">
+                      {formatAccountSize(portfolioEquity.currentEquity)}
+                    </strong>
+                  </span>
+                )}
               </div>
             </div>
             <TrendingUp
@@ -542,6 +628,7 @@ export function CockpitView({
         accountName={accountName}
         onEditTrade={onEditTrade}
         onNewTrade={onNewTrade}
+        onAskAladin={onAskAladin}
         embedded
       />
     </div>
@@ -629,6 +716,10 @@ export function AnalyticsHubView({
     () => computeEdgeAndLeak(scopedTrades, unit, settings),
     [scopedTrades, unit, settings]
   );
+  const feeSummary = useMemo(
+    () => computeFeeSummary(scopedTrades, settings),
+    [scopedTrades, settings]
+  );
 
   const tradeSeries = useMemo(
     () =>
@@ -688,7 +779,7 @@ export function AnalyticsHubView({
   const shortRow = directionRows[1];
 
   return (
-    <div className="flex flex-col gap-4 font-mono">
+    <div className="flex flex-col gap-4">
       {/* Row 1: 6-Tab Scope Bar + Pair & Timeframe Filters */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <SegmentedTabs
@@ -848,6 +939,7 @@ export function AnalyticsHubView({
           tradeSeries={tradeSeries}
           heatmapData={heatmapData}
           propRisk={propRisk}
+          feeSummary={feeSummary}
           targetVsAchieved={targetVsAchieved}
           directionRows={directionRows}
           rBuckets={rBuckets}
@@ -1037,6 +1129,7 @@ function OverviewAnalyticsPanel({
   tradeSeries,
   heatmapData,
   propRisk,
+  feeSummary,
   targetVsAchieved,
   directionRows,
   rBuckets,
@@ -1228,11 +1321,13 @@ function OverviewAnalyticsPanel({
       </div>
 
       {/* Row 2: Session × Day-of-Week Heatmap | Prop-Firm Risk & Consistency */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7 flex flex-col">
           <ChartCard
             title="Session × Day-of-Week Heatmap"
             subtitle="Spot your strongest killzone + weekday combinations"
+            className="h-full"
+            bodyClassName="p-4 flex flex-col justify-center"
           >
             {heatmapData && (
               <div className="overflow-x-auto">
@@ -1283,7 +1378,7 @@ function OverviewAnalyticsPanel({
                                       )} (${cell.count}t · ${cell.winRate}% WR)`
                                     : `${row.session} · ${cell.day}: No trades`
                                 }
-                                className="h-11 rounded-[5px] border border-[#222222] flex flex-col items-center justify-center leading-tight"
+                                className="h-[52px] rounded-[5px] border border-[#222222] flex flex-col items-center justify-center leading-tight"
                               >
                                 {cell.count > 0 ? (
                                   <>
@@ -1313,12 +1408,14 @@ function OverviewAnalyticsPanel({
         </div>
 
         {/* Prop-Firm Risk & Consistency Panel */}
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-5 flex flex-col">
           <ChartCard
             title="Prop-Firm Risk & Consistency"
             subtitle="FTMO / Topstep style drawdown & consistency checks"
+            className="h-full"
+            bodyClassName="p-4 flex flex-col justify-between gap-3"
           >
-            <div className="flex flex-col gap-3.5">
+            <div className="flex flex-col justify-between gap-3 h-full">
               {/* Consistency Rule Bar */}
               <div className="bg-[#131313] border border-[#222222] rounded-[6px] p-3">
                 <div className="flex items-center justify-between text-[11px] mb-1.5">
@@ -1387,8 +1484,64 @@ function OverviewAnalyticsPanel({
                 </div>
               </div>
 
+              {/* Gross vs Net & Broker Fees (Commissions + Swaps) */}
+              {feeSummary && (
+                <div className="bg-[#131313] border border-[#222222] rounded-[6px] p-2.5">
+                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#696969] mb-2">
+                    <span>Gross vs. Net &amp; Broker Fees</span>
+                    {feeSummary.feeDragPct > 0 && (
+                      <span className="text-[#EC9B20]">
+                        {feeSummary.feeDragPct}% fee drag
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div>
+                      <div className="text-[10px] text-[#7A7A7A]">Gross P&amp;L</div>
+                      <div
+                        className={`text-xs font-semibold mt-0.5 ${
+                          feeSummary.grossDollars > 0
+                            ? 'text-[#12B67F]'
+                            : feeSummary.grossDollars < 0
+                            ? 'text-[#E86D69]'
+                            : 'text-[#CFCFCF]'
+                        }`}
+                      >
+                        {formatMetric(feeSummary.grossDollars, 'usd', 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#7A7A7A]">Commissions</div>
+                      <div
+                        className={`text-xs font-semibold mt-0.5 ${
+                          feeSummary.totalCommission < 0
+                            ? 'text-[#E86D69]'
+                            : 'text-[#8A8A8A]'
+                        }`}
+                      >
+                        {formatMetric(feeSummary.totalCommission, 'usd', 2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#7A7A7A]">Swaps</div>
+                      <div
+                        className={`text-xs font-semibold mt-0.5 ${
+                          feeSummary.totalSwap < 0
+                            ? 'text-[#E86D69]'
+                            : feeSummary.totalSwap > 0
+                            ? 'text-[#12B67F]'
+                            : 'text-[#8A8A8A]'
+                        }`}
+                      >
+                        {formatMetric(feeSummary.totalSwap, 'usd', 2)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Long vs Short Visual Bar Comparison */}
-              <div className="h-[108px]">
+              <div className="h-[92px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={directionRows}

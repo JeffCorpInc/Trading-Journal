@@ -51,7 +51,7 @@ export default function BackupModal({ open, storage, tradesCount, onClose, onImp
       aria-modal="true"
       aria-labelledby="backup-modal-title"
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-modal)] bg-[var(--bg-overlay)] backdrop-blur-xs flex items-center justify-center p-4 font-mono"
+      className="fixed inset-0 z-[var(--z-modal)] bg-[var(--bg-overlay)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}

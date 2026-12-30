@@ -12,17 +12,33 @@ import {
   JOURNAL_VIEWS,
   SELECT_OPTIONS,
 } from '../shared/schema.mjs';
+import {
+  DEFAULT_AI_PRESETS,
+  buildSystemPrompt,
+  buildTradingDossier,
+  computeAladinScore,
+} from './ai-scoring.mjs';
+import {
+  DEFAULT_AI_SETTINGS,
+  listOllamaModels,
+  loadAttachedImagesBase64,
+  maskAiSettingsForClient,
+  streamAladinReply,
+  testAiProvider,
+} from './ai-provider.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const SCREENSHOTS_DIR = path.join(DATA_DIR, 'screenshots');
+const AUDIO_DIR = path.join(DATA_DIR, 'audio');
 const DB_PATH = path.join(DATA_DIR, 'journal.db');
 const JSON_MIRROR_PATH = path.join(DATA_DIR, 'journal-backup.json');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
 fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+fs.mkdirSync(AUDIO_DIR, { recursive: true });
 
 // Initialize SQLite database
 const db = new DatabaseSync(DB_PATH);
@@ -77,7 +93,68 @@ db.exec(`
     color TEXT NOT NULL DEFAULT '#5BB2C9',
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS ai_threads (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT 'New Sanctuary Session',
+    account_id TEXT NOT NULL DEFAULT 'all',
+    persona TEXT NOT NULL DEFAULT 'mentor',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_messages (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    topic_tags_json TEXT NOT NULL DEFAULT '[]',
+    attached_trade_id TEXT,
+    model_used TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_presets (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'strategy',
+    description TEXT NOT NULL DEFAULT '',
+    topic_tag TEXT NOT NULL DEFAULT 'all',
+    prompt_template TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_rules (
+    id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Rule',
+    source_thread_id TEXT,
+    created_at TEXT NOT NULL
+  );
 `);
+
+// Seed default ALADIN AI analysis presets (non-destructive)
+{
+  const seedPresetStmt = db.prepare(`
+    INSERT OR IGNORE INTO ai_presets (
+      id, title, category, description, topic_tag, prompt_template, is_default, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const seedTs = new Date().toISOString();
+  for (const p of DEFAULT_AI_PRESETS) {
+    seedPresetStmt.run(
+      p.id,
+      p.title,
+      p.category,
+      p.description,
+      p.topicTag,
+      p.promptTemplate,
+      1,
+      seedTs
+    );
+  }
+}
 
 // Safe migration for optional account_number & broker_name on accounts
 const existingAcctCols = new Set(
@@ -88,6 +165,14 @@ if (!existingAcctCols.has('account_number')) {
 }
 if (!existingAcctCols.has('broker_name')) {
   db.exec('ALTER TABLE accounts ADD COLUMN broker_name TEXT;');
+}
+
+// Safe migration for attached_screenshots_json on ai_messages
+const existingAiMsgCols = new Set(
+  db.prepare('PRAGMA table_info(ai_messages)').all().map((c) => c.name)
+);
+if (!existingAiMsgCols.has('attached_screenshots_json')) {
+  db.exec("ALTER TABLE ai_messages ADD COLUMN attached_screenshots_json TEXT NOT NULL DEFAULT '[]';");
 }
 
 // Safe non-destructive migration for multi-unit P&L & multi-account fields
@@ -548,9 +633,26 @@ const upload = multer({
   limits: { fileSize: 25 * 1024 * 1024 },
 });
 
+const audioStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, AUDIO_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '.mp3').toLowerCase() || '.mp3';
+    const safeExt = ['.mp3', '.wav', '.ogg', '.m4a', '.webm', '.flac'].includes(ext)
+      ? ext
+      : '.mp3';
+    cb(null, `aladin-ambient-${Date.now()}${safeExt}`);
+  },
+});
+
+const uploadAudio = multer({
+  storage: audioStorage,
+  limits: { fileSize: 35 * 1024 * 1024 },
+});
+
 const app = express();
 app.use(express.json({ limit: '30mb' }));
 app.use('/uploads', express.static(SCREENSHOTS_DIR));
+app.use('/audio', express.static(AUDIO_DIR));
 
 // Health & Schema
 app.get('/api/health', (_req, res) => {
@@ -707,17 +809,28 @@ app.put('/api/accounts/:id', (req, res) => {
 app.delete('/api/accounts/:id', (req, res) => {
   try {
     const accounts = getAllAccounts();
-    if (accounts.length <= 1) {
-      return res
-        .status(400)
-        .json({ error: 'Cannot delete your last remaining account.' });
-    }
     const target = accounts.find((a) => a.id === req.params.id);
     if (!target) return res.status(404).json({ error: 'Account not found' });
 
-    const fallback = accounts.find((a) => a.id !== req.params.id);
     const mode = req.query.mode === 'delete-trades' ? 'delete-trades' : 'reassign';
 
+    if (accounts.length <= 1) {
+      // Deleting the last remaining portfolio clears its trades and resets cleanly to a fresh account
+      db.prepare('DELETE FROM trades WHERE account_id = ?').run(req.params.id);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(req.params.id);
+      const fresh = ensureDefaultAccount();
+      saveAccountSettings({ activeAccountId: fresh[0].id });
+      writeJsonMirror();
+      return res.json({
+        ok: true,
+        resetLast: true,
+        accounts: getAllAccounts(),
+        trades: getAllTrades(),
+        settings: getAccountSettings(),
+      });
+    }
+
+    const fallback = accounts.find((a) => a.id !== req.params.id);
     if (mode === 'delete-trades') {
       db.prepare('DELETE FROM trades WHERE account_id = ?').run(req.params.id);
     } else {
@@ -744,15 +857,28 @@ app.delete('/api/accounts/:id', (req, res) => {
   }
 });
 
-// Add custom select option if user creates a new tag
+// Add or delete custom select options
 app.post('/api/options', (req, res) => {
-  const { field, name, color = 'purple' } = req.body || {};
+  const { field, name, color = 'blue' } = req.body || {};
   if (!field || !name || !String(name).trim()) {
     return res.status(400).json({ error: 'field and name are required' });
   }
   db.prepare(
     'INSERT OR REPLACE INTO custom_options (field, name, color) VALUES (?, ?, ?)'
   ).run(String(field).trim(), String(name).trim(), String(color).trim());
+  writeJsonMirror();
+  res.json({ selectOptions: getMergedSelectOptions() });
+});
+
+app.delete('/api/options', (req, res) => {
+  const { field, name } = req.body || {};
+  if (!field || !name) {
+    return res.status(400).json({ error: 'field and name are required' });
+  }
+  db.prepare('DELETE FROM custom_options WHERE field = ? AND name = ?').run(
+    String(field).trim(),
+    String(name).trim()
+  );
   writeJsonMirror();
   res.json({ selectOptions: getMergedSelectOptions() });
 });
@@ -869,7 +995,7 @@ function escapeCsvCell(value) {
   return str;
 }
 
-// Export CSV matching exact 18 Notion columns (+ Account, Risk %, P&L %, Profit $, Notes)
+// Export CSV matching exact 18 Notion columns (+ Account, Risk %, P&L %, Profit $, Commission, Swap, Notes)
 app.get('/api/export/csv', (_req, res) => {
   const headers = [
     'Account',
@@ -877,6 +1003,8 @@ app.get('/api/export/csv', (_req, res) => {
     'Risk %',
     'P&L %',
     'Profit $',
+    'Commission',
+    'Swap',
     'Notes',
   ];
   const accountsById = new Map(getAllAccounts().map((a) => [a.id, a.name]));
@@ -907,6 +1035,8 @@ app.get('/api/export/csv', (_req, res) => {
       t.riskPercent ?? '',
       t.pnlPercent ?? '',
       t.pnlDollars ?? '',
+      t.commission ?? '',
+      t.swap ?? '',
       t.notes,
     ];
     lines.push(row.map(escapeCsvCell).join(','));
@@ -1021,6 +1151,8 @@ app.post('/api/import', (req, res) => {
           riskPercent: parseNullableFloat(get('Risk %')),
           pnlPercent: parseNullableFloat(get('P&L %')),
           pnlDollars: parseNullableFloat(get('Profit $')),
+          commission: parseNullableFloat(get('Commission')),
+          swap: parseNullableFloat(get('Swap')),
           narrative: get('Narrative'),
           session: get('Session'),
           sessionProfile: get('Session Profile'),
@@ -1554,11 +1686,564 @@ app.get('/api/sync/download/:platform', (req, res) => {
   res.send(configured);
 });
 
+// =========================================================================
+// ALADIN AI — Edge Score, Settings, Local Audio, Presets, Rules & SSE Chat
+// =========================================================================
+
+function getAiSettingsRaw() {
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'ai_settings'").get();
+  if (!row?.value) return { ...DEFAULT_AI_SETTINGS };
+  try {
+    return { ...DEFAULT_AI_SETTINGS, ...JSON.parse(row.value) };
+  } catch {
+    return { ...DEFAULT_AI_SETTINGS };
+  }
+}
+
+function saveAiSettingsRaw(patch = {}) {
+  const current = getAiSettingsRaw();
+  const next = { ...current };
+  if (['gemini', 'ollama', 'openai_compat', 'quant'].includes(patch.provider)) {
+    next.provider = patch.provider;
+  }
+  if (typeof patch.geminiApiKey === 'string') {
+    next.geminiApiKey = patch.geminiApiKey.trim();
+  }
+  if (typeof patch.geminiModel === 'string' && patch.geminiModel.trim()) {
+    next.geminiModel = patch.geminiModel.trim();
+  }
+  if (typeof patch.ollamaUrl === 'string' && patch.ollamaUrl.trim()) {
+    next.ollamaUrl = patch.ollamaUrl.trim();
+  }
+  if (typeof patch.ollamaModel === 'string' && patch.ollamaModel.trim()) {
+    next.ollamaModel = patch.ollamaModel.trim();
+  }
+  if (typeof patch.compatBaseUrl === 'string' && patch.compatBaseUrl.trim()) {
+    next.compatBaseUrl = patch.compatBaseUrl.trim();
+  }
+  if (typeof patch.compatApiKey === 'string') {
+    next.compatApiKey = patch.compatApiKey.trim();
+  }
+  if (typeof patch.compatModel === 'string' && patch.compatModel.trim()) {
+    next.compatModel = patch.compatModel.trim();
+  }
+  if (typeof patch.enableVision === 'boolean') {
+    next.enableVision = patch.enableVision;
+  }
+  if (typeof patch.soundEnabled === 'boolean') {
+    next.soundEnabled = patch.soundEnabled;
+  }
+  if (typeof patch.soundTrack === 'string' && patch.soundTrack.trim()) {
+    next.soundTrack = patch.soundTrack.trim();
+  }
+  if (patch.soundVolume !== undefined && Number.isFinite(Number(patch.soundVolume))) {
+    next.soundVolume = Math.max(0, Math.min(1, Number(patch.soundVolume)));
+  }
+  if (typeof patch.customAudioFile === 'string') {
+    next.customAudioFile = patch.customAudioFile;
+  }
+  if (typeof patch.customAudioName === 'string') {
+    next.customAudioName = patch.customAudioName;
+  }
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('ai_settings', ?)").run(
+    JSON.stringify(next)
+  );
+  return next;
+}
+
+function getAllPresets() {
+  return db
+    .prepare('SELECT * FROM ai_presets ORDER BY is_default DESC, created_at ASC')
+    .all()
+    .map((r) => ({
+      id: r.id,
+      title: r.title,
+      category: r.category || 'strategy',
+      description: r.description || '',
+      topicTag: r.topic_tag || 'all',
+      promptTemplate: r.prompt_template,
+      isDefault: Boolean(r.is_default),
+      createdAt: r.created_at,
+    }));
+}
+
+function getAllRules() {
+  return db
+    .prepare('SELECT * FROM ai_rules ORDER BY created_at DESC')
+    .all()
+    .map((r) => ({
+      id: r.id,
+      text: r.text,
+      category: r.category || 'Rule',
+      sourceThreadId: r.source_thread_id || null,
+      createdAt: r.created_at,
+    }));
+}
+
+function getAllThreads() {
+  return db
+    .prepare(
+      `SELECT t.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.thread_id = t.id) as msg_count
+       FROM ai_threads t
+       ORDER BY t.updated_at DESC
+       LIMIT 60`
+    )
+    .all()
+    .map((r) => ({
+      id: r.id,
+      title: r.title,
+      accountId: r.account_id || 'all',
+      persona: r.persona || 'mentor',
+      messageCount: Number(r.msg_count || 0),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+}
+
+function getThreadMessages(threadId) {
+  return db
+    .prepare('SELECT * FROM ai_messages WHERE thread_id = ? ORDER BY created_at ASC')
+    .all(threadId)
+    .map((r) => {
+      let topicTags = [];
+      let attachedScreenshots = [];
+      try {
+        topicTags = JSON.parse(r.topic_tags_json || '[]');
+      } catch {
+        topicTags = [];
+      }
+      try {
+        attachedScreenshots = JSON.parse(r.attached_screenshots_json || '[]');
+      } catch {
+        attachedScreenshots = [];
+      }
+      return {
+        id: r.id,
+        threadId: r.thread_id,
+        role: r.role,
+        content: r.content,
+        topicTags,
+        attachedTradeId: r.attached_trade_id || null,
+        attachedScreenshots: Array.isArray(attachedScreenshots) ? attachedScreenshots : [],
+        modelUsed: r.model_used || '',
+        createdAt: r.created_at,
+      };
+    });
+}
+
+// Instant 0-100 Edge Score & Style Profile (100% local & offline)
+app.get('/api/ai/score', (req, res) => {
+  try {
+    const accountId = String(req.query.accountId || 'all');
+    const unit = ['rr', 'pct', 'usd'].includes(req.query.unit) ? req.query.unit : 'rr';
+    const score = computeAladinScore(
+      getAllTrades(),
+      getAllAccounts(),
+      accountId,
+      unit,
+      getAccountSettings()
+    );
+    res.json({ ok: true, score });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// AI Settings (API keys stay masked on GET)
+app.get('/api/ai/settings', (_req, res) => {
+  res.json({ settings: maskAiSettingsForClient(getAiSettingsRaw()) });
+});
+
+app.put('/api/ai/settings', (req, res) => {
+  try {
+    const saved = saveAiSettingsRaw(req.body || {});
+    res.json({ ok: true, settings: maskAiSettingsForClient(saved) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/ai/ollama-models', async (req, res) => {
+  const raw = getAiSettingsRaw();
+  const url = String(req.query.url || raw.ollamaUrl || 'http://127.0.0.1:11434');
+  const out = await listOllamaModels(url);
+  res.json(out);
+});
+
+app.post('/api/ai/test', async (req, res) => {
+  try {
+    const current = getAiSettingsRaw();
+    const override = req.body || {};
+    const effective = {
+      ...current,
+      ...override,
+      geminiApiKey:
+        typeof override.geminiApiKey === 'string' && override.geminiApiKey.trim()
+          ? override.geminiApiKey.trim()
+          : current.geminiApiKey,
+      compatApiKey:
+        typeof override.compatApiKey === 'string' && override.compatApiKey.trim()
+          ? override.compatApiKey.trim()
+          : current.compatApiKey,
+    };
+    const result = await testAiProvider(effective);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, message: err.message });
+  }
+});
+
+// Upload personal calming ambient song (.mp3 / .wav / .ogg / .m4a)
+app.post('/api/ai/audio', uploadAudio.single('audio'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No audio file provided.' });
+    // Remove previous custom audio file to keep data/audio clean
+    const prev = getAiSettingsRaw().customAudioFile;
+    if (prev && prev.startsWith('/audio/')) {
+      const oldPath = path.join(AUDIO_DIR, path.basename(prev));
+      if (fs.existsSync(oldPath)) {
+        try {
+          fs.unlinkSync(oldPath);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    const audioUrl = `/audio/${req.file.filename}`;
+    const saved = saveAiSettingsRaw({
+      customAudioFile: audioUrl,
+      customAudioName: req.file.originalname || 'Custom Calming Track',
+      soundTrack: 'custom',
+      soundEnabled: true,
+    });
+    res.json({ ok: true, audioUrl, settings: maskAiSettingsForClient(saved) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/ai/audio', (_req, res) => {
+  const prev = getAiSettingsRaw().customAudioFile;
+  if (prev && prev.startsWith('/audio/')) {
+    const oldPath = path.join(AUDIO_DIR, path.basename(prev));
+    if (fs.existsSync(oldPath)) {
+      try {
+        fs.unlinkSync(oldPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const saved = saveAiSettingsRaw({
+    customAudioFile: '',
+    customAudioName: '',
+    soundTrack: 'midnight-piano',
+  });
+  res.json({ ok: true, settings: maskAiSettingsForClient(saved) });
+});
+
+// Custom Analysis Presets CRUD
+app.get('/api/ai/presets', (_req, res) => {
+  res.json({ presets: getAllPresets() });
+});
+
+app.post('/api/ai/presets', (req, res) => {
+  const { title, category = 'strategy', description = '', topicTag = 'all', promptTemplate } =
+    req.body || {};
+  if (!String(title || '').trim() || !String(promptTemplate || '').trim()) {
+    return res.status(400).json({ error: 'Preset title and prompt are required.' });
+  }
+  const id = `preset-custom-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(
+    `INSERT INTO ai_presets (id, title, category, description, topic_tag, prompt_template, is_default, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
+  ).run(
+    id,
+    String(title).trim().slice(0, 60),
+    category === 'psychology' ? 'psychology' : 'strategy',
+    String(description || '').trim().slice(0, 140),
+    String(topicTag || 'all').trim(),
+    String(promptTemplate).trim().slice(0, 2000),
+    new Date().toISOString()
+  );
+  res.status(201).json({ presets: getAllPresets() });
+});
+
+app.delete('/api/ai/presets/:id', (req, res) => {
+  db.prepare('DELETE FROM ai_presets WHERE id = ? AND is_default = 0').run(req.params.id);
+  res.json({ presets: getAllPresets() });
+});
+
+// Pinned Trading Rules CRUD
+app.get('/api/ai/rules', (_req, res) => {
+  res.json({ rules: getAllRules() });
+});
+
+app.post('/api/ai/rules', (req, res) => {
+  const { text, category = 'Edge', sourceThreadId = null } = req.body || {};
+  const clean = String(text || '').trim();
+  if (!clean) return res.status(400).json({ error: 'Rule text is required.' });
+  db.prepare(
+    `INSERT INTO ai_rules (id, text, category, source_thread_id, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(
+    `rule-${crypto.randomUUID().slice(0, 8)}`,
+    clean.slice(0, 400),
+    String(category || 'Edge').slice(0, 30),
+    sourceThreadId,
+    new Date().toISOString()
+  );
+  res.status(201).json({ rules: getAllRules() });
+});
+
+app.delete('/api/ai/rules/:id', (req, res) => {
+  db.prepare('DELETE FROM ai_rules WHERE id = ?').run(req.params.id);
+  res.json({ rules: getAllRules() });
+});
+
+// Chat Threads CRUD
+app.get('/api/ai/threads', (_req, res) => {
+  res.json({ threads: getAllThreads() });
+});
+
+app.post('/api/ai/threads', (req, res) => {
+  const { title = 'New Sanctuary Session', accountId = 'all', persona = 'mentor' } = req.body || {};
+  const id = `thread-${crypto.randomUUID().slice(0, 10)}`;
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO ai_threads (id, title, account_id, persona, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(id, String(title).slice(0, 80), String(accountId), String(persona), now, now);
+  res.status(201).json({ thread: getAllThreads().find((t) => t.id === id), threads: getAllThreads() });
+});
+
+app.delete('/api/ai/threads/:id', (req, res) => {
+  db.prepare('DELETE FROM ai_messages WHERE thread_id = ?').run(req.params.id);
+  db.prepare('DELETE FROM ai_threads WHERE id = ?').run(req.params.id);
+  res.json({ threads: getAllThreads() });
+});
+
+app.get('/api/ai/threads/:id/messages', (req, res) => {
+  res.json({ messages: getThreadMessages(req.params.id) });
+});
+
+// Streaming ALADIN AI Chat Endpoint (SSE)
+app.post('/api/ai/chat', async (req, res) => {
+  const {
+    threadId: incomingThreadId = '',
+    message = '',
+    displayLabel = '',
+    accountId = 'all',
+    unit = 'rr',
+    scope = 'all',
+    persona = 'mentor',
+    topicTags = [],
+    mood = '',
+    attachedTradeId = null,
+    attachedScreenshots = undefined,
+  } = req.body || {};
+
+  const cleanMessage = String(message || '').trim();
+  if (!cleanMessage) {
+    return res.status(400).json({ error: 'Message cannot be empty.' });
+  }
+
+  // Ensure or create thread
+  const now = new Date().toISOString();
+  let threadId = String(incomingThreadId || '').trim();
+  const existingThread = threadId
+    ? db.prepare('SELECT * FROM ai_threads WHERE id = ?').get(threadId)
+    : null;
+
+  if (!existingThread) {
+    threadId = `thread-${crypto.randomUUID().slice(0, 10)}`;
+    const autoTitle = (String(displayLabel || cleanMessage).replace(/\s+/g, ' ').trim()).slice(0, 52);
+    db.prepare(
+      `INSERT INTO ai_threads (id, title, account_id, persona, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(threadId, autoTitle || 'Sanctuary Chat', String(accountId), String(persona), now, now);
+  } else if (existingThread.title === 'New Sanctuary Session') {
+    const autoTitle = (String(displayLabel || cleanMessage).replace(/\s+/g, ' ').trim()).slice(0, 52);
+    db.prepare('UPDATE ai_threads SET title = ?, updated_at = ? WHERE id = ?').run(
+      autoTitle || existingThread.title,
+      now,
+      threadId
+    );
+  } else {
+    db.prepare('UPDATE ai_threads SET updated_at = ?, persona = ? WHERE id = ?').run(
+      now,
+      String(persona),
+      threadId
+    );
+  }
+
+  const priorMessages = getThreadMessages(threadId);
+  const allTrades = getAllTrades();
+  const allAccounts = getAllAccounts();
+  const appSettings = getAccountSettings();
+  const aiSettings = getAiSettingsRaw();
+
+  const attachedTrade = attachedTradeId
+    ? allTrades.find((t) => t.id === attachedTradeId) || null
+    : null;
+
+  // Resolve screenshots: explicit list from composer OR auto-inherited from attached trade
+  const rawShots = Array.isArray(attachedScreenshots)
+    ? attachedScreenshots
+    : Array.isArray(attachedTrade?.screenshots)
+    ? attachedTrade.screenshots
+    : [];
+
+  const normalizedShots = rawShots
+    .slice(0, 4)
+    .map((s) => {
+      if (typeof s === 'string') {
+        const fname = path.basename(s);
+        return fname ? { filename: fname, name: fname, url: `/uploads/${fname}` } : null;
+      }
+      const fname = path.basename(String(s?.filename || s?.url || '').trim());
+      if (!fname) return null;
+      return {
+        id: s.id || fname,
+        filename: fname,
+        name: s.name || fname,
+        url: `/uploads/${fname}`,
+        asset: s.asset || attachedTrade?.asset || '',
+        dateStart: s.dateStart || attachedTrade?.dateStart || '',
+      };
+    })
+    .filter(Boolean);
+
+  // Persist user message immediately (with attached screenshot thumbnails)
+  const userMsgId = `msg-${crypto.randomUUID().slice(0, 10)}`;
+  db.prepare(
+    `INSERT INTO ai_messages (id, thread_id, role, content, topic_tags_json, attached_trade_id, attached_screenshots_json, model_used, created_at)
+     VALUES (?, ?, 'user', ?, ?, ?, ?, '', ?)`
+  ).run(
+    userMsgId,
+    threadId,
+    String(displayLabel || cleanMessage),
+    JSON.stringify(Array.isArray(topicTags) ? topicTags : []),
+    attachedTrade?.id || null,
+    JSON.stringify(normalizedShots),
+    now
+  );
+
+  // Set up SSE headers
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (event, payload) => {
+    if (res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    sendEvent('meta', { threadId, userMsgId });
+
+    const includeScreenshotUrls =
+      /\b(screenshot|screenshots|screen\s*shot|chart|charts|image|images|pic|pics|picture|pictures|photo|photos|ss)\b/i.test(
+        cleanMessage
+      ) && normalizedShots.length === 0;
+
+    const dossier = buildTradingDossier({
+      trades: allTrades,
+      accounts: allAccounts,
+      activeAccountId: accountId,
+      unit,
+      scope,
+      attachedTrade,
+      fallbackSettings: appSettings,
+      includeScreenshotUrls,
+    });
+
+    const systemPrompt = buildSystemPrompt({
+      persona,
+      topicTags,
+      mood,
+      unit,
+      brandName: appSettings.brandName || 'Trader',
+      accountName: dossier.accountName,
+      includeScreenshotUrls,
+    });
+
+    const attachedImages =
+      aiSettings.enableVision && normalizedShots.length > 0
+        ? loadAttachedImagesBase64(normalizedShots, SCREENSHOTS_DIR)
+        : [];
+
+    const result = await streamAladinReply({
+      settings: aiSettings,
+      systemPrompt,
+      dossier,
+      history: priorMessages,
+      userMessage: cleanMessage,
+      topicTags,
+      mood,
+      attachedImages,
+      onChunk: (delta) => sendEvent('chunk', { delta }),
+      signal: controller.signal,
+    });
+
+    const assistantMsgId = `msg-${crypto.randomUUID().slice(0, 10)}`;
+    const finishTs = new Date().toISOString();
+    const finalContent = result.fullText || 'I could not generate a response for that prompt.';
+    const modelLabel =
+      attachedImages.length > 0 && result.modelUsed
+        ? `${result.modelUsed} · Vision (${attachedImages.length})`
+        : result.modelUsed || '';
+
+    db.prepare(
+      `INSERT INTO ai_messages (id, thread_id, role, content, topic_tags_json, attached_trade_id, attached_screenshots_json, model_used, created_at)
+       VALUES (?, ?, 'assistant', ?, ?, ?, '[]', ?, ?)`
+    ).run(
+      assistantMsgId,
+      threadId,
+      finalContent,
+      JSON.stringify(Array.isArray(topicTags) ? topicTags : []),
+      attachedTrade?.id || null,
+      modelLabel,
+      finishTs
+    );
+    db.prepare('UPDATE ai_threads SET updated_at = ? WHERE id = ?').run(finishTs, threadId);
+
+    sendEvent('done', {
+      threadId,
+      assistantMsgId,
+      modelUsed: modelLabel,
+      visionCount: attachedImages.length,
+      usedFallback: Boolean(result.usedFallback),
+      threads: getAllThreads(),
+    });
+    res.end();
+  } catch (err) {
+    if (controller.signal.aborted) {
+      res.end();
+      return;
+    }
+    sendEvent('error', { error: err.message || 'ALADIN AI request failed.' });
+    res.end();
+  }
+});
+
 // Serve compiled frontend if built
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('/{*splat}', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path.startsWith('/audio')
+    ) {
+      return next();
+    }
     res.sendFile(path.join(DIST_DIR, 'index.html'));
   });
 }

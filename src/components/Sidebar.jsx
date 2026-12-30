@@ -8,6 +8,8 @@ import {
   LayoutGrid,
   Plug,
   Plus,
+  Sparkles,
+  Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -70,9 +72,12 @@ export default function Sidebar({
   brandName = 'medhi_jaff',
   onRenameBrand,
   accounts = [],
+  accountEquities = {},
+  portfolioEquity = null,
   activeAccountId = 'all',
   onSelectAccount,
   onOpenAccounts,
+  onRequestDeleteAccount,
   onOpenSync,
   collapsed = false,
   mobileOpen = false,
@@ -137,10 +142,11 @@ export default function Sidebar({
       badge: tradesCount > 0 ? String(tradesCount) : undefined,
     },
     { id: 'analytics', label: 'Analytics', icon: BarChart3, shortcut: '3' },
+    { id: 'aladin', label: 'ALADIN AI', icon: Sparkles, shortcut: '4', accent: true },
   ];
 
   const sidebarContent = (
-    <div className="w-[236px] h-full bg-[#171717] border-r border-[#222222] flex flex-col justify-between select-none font-mono text-xs">
+    <div className="w-[236px] h-full bg-[#171717] border-r border-[#222222] flex flex-col justify-between select-none text-xs">
       {/* Top Brand + Account Switcher + 3 Core Nav Links */}
       <div className="flex-1 overflow-y-auto">
         <div className="h-12 px-5 flex items-center justify-between border-b border-[#202020]">
@@ -222,9 +228,36 @@ export default function Sidebar({
                   {activeAccount ? activeAccount.name : 'All Accounts'}
                 </div>
                 <div className="text-[10px] text-[#7A7A7A] truncate mt-0.5 leading-tight">
-                  {activeAccount
-                    ? `${formatCompactMoney(activeAccount.accountSize)} · ${activeAccount.type}`
-                    : `${accounts.length} accounts combined`}
+                  {activeAccount ? (
+                    (() => {
+                      const eq = accountEquities[activeAccount.id];
+                      const bal = eq ? eq.currentEquity : activeAccount.accountSize;
+                      const pct = eq ? eq.growthPct : 0;
+                      return (
+                        <span>
+                          {formatCompactMoney(bal)}{' '}
+                          <span
+                            className={
+                              pct > 0
+                                ? 'text-[#12B67F]'
+                                : pct < 0
+                                ? 'text-[#E86D69]'
+                                : 'text-[#696969]'
+                            }
+                          >
+                            ({pct > 0 ? '+' : ''}
+                            {pct.toFixed(1)}%)
+                          </span>
+                        </span>
+                      );
+                    })()
+                  ) : portfolioEquity ? (
+                    <span>
+                      {formatCompactMoney(portfolioEquity.currentEquity)} · {accounts.length} accts
+                    </span>
+                  ) : (
+                    `${accounts.length} accounts combined`
+                  )}
                 </div>
               </div>
             </div>
@@ -257,41 +290,76 @@ export default function Sidebar({
 
               <div className="my-1 border-t border-[#222222]" />
 
-              {/* Individual Accounts */}
+              {/* Individual Accounts with Updated Equity + Delete Icon */}
               {accounts.map((acct) => {
                 const selected = activeAccountId === acct.id;
+                const eq = accountEquities[acct.id];
+                const eqVal = eq ? eq.currentEquity : acct.accountSize;
+                const growth = eq ? eq.growthPct : 0;
                 return (
-                  <button
+                  <div
                     key={acct.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectAccount?.(acct.id);
-                      setSwitcherOpen(false);
-                    }}
-                    className={`w-full px-2.5 py-2 rounded-[5px] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                    className={`group w-full rounded-[5px] flex items-center justify-between gap-1 transition-colors ${
                       selected
                         ? 'bg-[#242424] text-[#F5F5F5]'
                         : 'text-[#A1A1AA] hover:bg-[#1E1E1E] hover:text-[#F5F5F5]'
                     }`}
                   >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: acct.color || '#5BB2C9' }}
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium leading-tight">
-                          {acct.name}
-                        </span>
-                        <span className="block text-[10px] text-[#696969] leading-tight mt-0.5">
-                          {formatCompactMoney(acct.accountSize)} · {acct.defaultRiskPercent}%
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectAccount?.(acct.id);
+                        setSwitcherOpen(false);
+                      }}
+                      className="flex-1 min-w-0 px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: acct.color || '#5BB2C9' }}
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium leading-tight">
+                            {acct.name}
+                          </span>
+                          <span className="block text-[10px] text-[#696969] leading-tight mt-0.5">
+                            {formatCompactMoney(eqVal)}{' '}
+                            <span
+                              className={
+                                growth > 0
+                                  ? 'text-[#12B67F]'
+                                  : growth < 0
+                                  ? 'text-[#E86D69]'
+                                  : ''
+                              }
+                            >
+                              ({growth > 0 ? '+' : ''}
+                              {growth.toFixed(1)}%)
+                            </span>
+                          </span>
                         </span>
                       </span>
-                    </span>
-                    {selected && (
-                      <Check className="w-3.5 h-3.5 text-[#5BB2C9] shrink-0" />
+                      {selected && (
+                        <Check className="w-3.5 h-3.5 text-[#5BB2C9] shrink-0" />
+                      )}
+                    </button>
+
+                    {onRequestDeleteAccount && (
+                      <button
+                        type="button"
+                        title={`Delete portfolio "${acct.name}"`}
+                        aria-label={`Delete portfolio ${acct.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSwitcherOpen(false);
+                          onRequestDeleteAccount(acct);
+                        }}
+                        className="p-1.5 mr-1 rounded-[4px] text-[#666666] hover:text-[#E86D69] hover:bg-[#281414] opacity-70 group-hover:opacity-100 transition-all cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 );
               })}
 
@@ -321,6 +389,7 @@ export default function Sidebar({
               label={item.label}
               shortcut={item.shortcut}
               badge={item.badge}
+              accent={item.accent}
               active={activeView === item.id}
               onClick={() => handleNav(item.id)}
             />
@@ -419,7 +488,11 @@ export default function Sidebar({
                         aria-hidden="true"
                       />
                     )}
-                    <Icon className="w-4 h-4 stroke-[1.7]" />
+                    <Icon
+                      className={`w-4 h-4 stroke-[1.7] ${
+                        item.accent ? 'text-[#5BB2C9]' : ''
+                      }`}
+                    />
                   </button>
                 );
               })}
@@ -469,7 +542,7 @@ export default function Sidebar({
   );
 }
 
-function NavRow({ icon: Icon, label, active, badge, shortcut, onClick }) {
+function NavRow({ icon: Icon, label, active, badge, shortcut, accent = false, onClick }) {
   return (
     <button
       type="button"
@@ -483,12 +556,18 @@ function NavRow({ icon: Icon, label, active, badge, shortcut, onClick }) {
     >
       {active && (
         <span
-          className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#7BAEB8]"
+          className={`absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full ${
+            accent ? 'bg-[#5BB2C9]' : 'bg-[#7BAEB8]'
+          }`}
           aria-hidden="true"
         />
       )}
       <span className="inline-flex items-center gap-2.5 min-w-0">
-        <Icon className="w-3.5 h-3.5 stroke-[1.7] shrink-0" />
+        <Icon
+          className={`w-3.5 h-3.5 stroke-[1.7] shrink-0 ${
+            accent ? 'text-[#5BB2C9]' : ''
+          }`}
+        />
         <span className="truncate">{label}</span>
       </span>
 

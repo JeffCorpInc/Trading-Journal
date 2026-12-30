@@ -99,7 +99,7 @@ export default function BrokerSyncModal({
       aria-modal="true"
       aria-labelledby="broker-sync-title"
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-modal)] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 font-mono"
+      className="fixed inset-0 z-[var(--z-modal)] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}

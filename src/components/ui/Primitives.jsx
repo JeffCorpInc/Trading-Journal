@@ -43,7 +43,7 @@ export function Button({
     <button
       type={type}
       disabled={isDisabled}
-      className={`inline-flex items-center font-mono whitespace-nowrap select-none transition-colors duration-150 cursor-pointer active:scale-[0.99] disabled:opacity-45 disabled:pointer-events-none ${
+      className={`inline-flex items-center whitespace-nowrap select-none transition-colors duration-150 cursor-pointer active:scale-[0.99] disabled:opacity-45 disabled:pointer-events-none ${
         BUTTON_VARIANTS[variant] || BUTTON_VARIANTS.secondary
       } ${BUTTON_SIZES[size] || BUTTON_SIZES.sm} ${className}`}
       {...props}
@@ -132,7 +132,7 @@ export function SegmentedTabs({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(item.id)}
-            className={`h-7 px-2.5 rounded-[4px] text-xs font-mono inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+            className={`h-7 px-2.5 rounded-[4px] text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
               active
                 ? activeClass
                 : 'text-[#7A7A7A] hover:text-[#D4D4D4] border border-transparent'
@@ -209,7 +209,7 @@ export function Input({
           />
         )}
         <input
-          className={`w-full h-8 bg-[#121212] text-[#F5F5F5] placeholder:text-[#5C5C5C] text-xs font-mono rounded-[6px] border transition-colors duration-150 focus:outline-none focus:bg-[#171717] ${
+          className={`w-full h-8 bg-[#121212] text-[#F5F5F5] placeholder:text-[#5C5C5C] text-xs rounded-[6px] border transition-colors duration-150 focus:outline-none focus:bg-[#171717] ${
             Icon ? 'pl-8' : 'pl-3'
           } ${rightElement ? 'pr-8' : 'pr-3'} ${
             error
@@ -227,7 +227,7 @@ export function Input({
 
   return (
     <input
-      className={`w-full h-8.5 bg-[#121212] text-[#F5F5F5] placeholder:text-[#5C5C5C] text-xs font-mono rounded-[6px] border px-3 transition-colors duration-150 focus:outline-none focus:bg-[#171717] ${
+      className={`w-full h-8.5 bg-[#121212] text-[#F5F5F5] placeholder:text-[#5C5C5C] text-xs rounded-[6px] border px-3 transition-colors duration-150 focus:outline-none focus:bg-[#171717] ${
         error
           ? 'border-[#E86D69]/80 focus:border-[#E86D69]'
           : 'border-[#242424] hover:border-[#333333] focus:border-[#525252]'
@@ -240,7 +240,7 @@ export function Input({
 export function Textarea({ className = '', error = false, ...props }) {
   return (
     <textarea
-      className={`w-full bg-[#121212] text-[#F5F5F5] placeholder:text-[#5C5C5C] text-xs font-mono leading-relaxed rounded-[6px] border px-3 py-2 transition-colors duration-150 focus:outline-none focus:bg-[#171717] resize-y ${
+      className={`w-full bg-[#121212] text-[#F5F5F5] placeholder:text-[#5C5C5C] text-xs leading-relaxed rounded-[6px] border px-3 py-2 transition-colors duration-150 focus:outline-none focus:bg-[#171717] resize-y ${
         error
           ? 'border-[#E86D69]/80 focus:border-[#E86D69]'
           : 'border-[#242424] hover:border-[#333333] focus:border-[#525252]'

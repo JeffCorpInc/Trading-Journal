@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Minus,
   Save,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -60,7 +61,9 @@ export default function TradeDrawer({
   onSave,
   onDelete,
   onAddCustomOption,
+  onDeleteCustomOption,
   onOpenLightbox,
+  onAskAladin,
 }) {
   const [form, setForm] = useState(() => emptyDraft());
   const [fieldErrors, setFieldErrors] = useState({});
@@ -254,7 +257,7 @@ export default function TradeDrawer({
       aria-modal="true"
       aria-labelledby="trade-drawer-title"
       onClick={onClose}
-      className="fixed inset-0 z-[var(--z-drawer)] flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-xs font-mono"
+      className="fixed inset-0 z-[var(--z-drawer)] flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -274,6 +277,24 @@ export default function TradeDrawer({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
+            {trade && onAskAladin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAskAladin({
+                    trade,
+                    topic: 'review',
+                    label: `Review Trade · ${trade.asset}`,
+                    prompt: `Critique my attached trade execution (${trade.asset}) in detail. Review the chart screenshot (if attached), Target RR vs Achieved RR, Narrative, Entry Model, Session, Emotions, and Key Take-Away. Give me clear strengths, mistakes, and 2 actionable refinements.`,
+                  });
+                }}
+                title="Inspect this trade & screenshot with ALADIN AI"
+                className="h-8 px-2.5 rounded-[6px] bg-[#14232C] hover:bg-[#1B303C] border border-[#2A4B5E] text-[11px] font-medium text-[#8FE0F4] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#5BB2C9]" />
+                <span>Ask ALADIN</span>
+              </button>
+            )}
             {trade && (
               <Button
                 variant="dangerGhost"
@@ -345,11 +366,26 @@ export default function TradeDrawer({
                 {trade.slPrice !== null && trade.slPrice > 0 && (
                   <span>Init SL: {trade.slPrice}</span>
                 )}
-                {(trade.commission || trade.swap) && (
-                  <span>
-                    Fees: ${(Number(trade.commission || 0) + Number(trade.swap || 0)).toFixed(2)}
-                  </span>
-                )}
+                {trade.commission !== null &&
+                  trade.commission !== undefined &&
+                  Math.abs(Number(trade.commission)) > 0.001 && (
+                    <span className="text-[#E86D69]">
+                      Comm: {Number(trade.commission) > 0 ? '+' : ''}$
+                      {Number(trade.commission).toFixed(2)}
+                    </span>
+                  )}
+                {trade.swap !== null &&
+                  trade.swap !== undefined &&
+                  Math.abs(Number(trade.swap)) > 0.001 && (
+                    <span
+                      className={
+                        Number(trade.swap) < 0 ? 'text-[#E86D69]' : 'text-[#12B67F]'
+                      }
+                    >
+                      Swap: {Number(trade.swap) > 0 ? '+' : ''}$
+                      {Number(trade.swap).toFixed(2)}
+                    </span>
+                  )}
               </div>
             </div>
           )}
@@ -606,9 +642,10 @@ export default function TradeDrawer({
                     size="md"
                     value={form.narrative}
                     options={selectOptions?.Narrative || []}
-                    placeholder="Select..."
+                    placeholder="Type or select..."
                     onChange={(v) => setField('narrative', v)}
                     onCreateOption={(name) => onAddCustomOption('Narrative', name)}
+                    onDeleteOption={(name) => onDeleteCustomOption?.('Narrative', name)}
                   />
                 </FieldGroup>
 
@@ -618,9 +655,12 @@ export default function TradeDrawer({
                     size="md"
                     value={form.entryModel}
                     options={selectOptions?.['Entry Model'] || []}
-                    placeholder="Select..."
+                    placeholder="Type or select..."
                     onChange={(v) => setField('entryModel', v)}
                     onCreateOption={(name) => onAddCustomOption('Entry Model', name)}
+                    onDeleteOption={(name) =>
+                      onDeleteCustomOption?.('Entry Model', name)
+                    }
                   />
                 </FieldGroup>
 
@@ -633,6 +673,7 @@ export default function TradeDrawer({
                     placeholder="Select..."
                     onChange={(v) => setField('session', v)}
                     onCreateOption={(name) => onAddCustomOption('Session', name)}
+                    onDeleteOption={(name) => onDeleteCustomOption?.('Session', name)}
                   />
                 </FieldGroup>
               </div>
@@ -802,6 +843,9 @@ export default function TradeDrawer({
                       onCreateOption={(name) =>
                         onAddCustomOption('Session Profile', name)
                       }
+                      onDeleteOption={(name) =>
+                        onDeleteCustomOption?.('Session Profile', name)
+                      }
                     />
                   </FieldGroup>
 
@@ -814,6 +858,9 @@ export default function TradeDrawer({
                       placeholder="Select..."
                       onChange={(v) => setField('tradeType', v)}
                       onCreateOption={(name) => onAddCustomOption('Trade Type', name)}
+                      onDeleteOption={(name) =>
+                        onDeleteCustomOption?.('Trade Type', name)
+                      }
                     />
                   </FieldGroup>
 
@@ -823,10 +870,13 @@ export default function TradeDrawer({
                       size="md"
                       value={form.weeklyProfile}
                       options={selectOptions?.['Weekly Profile'] || []}
-                      placeholder="Select..."
+                      placeholder="Type or select..."
                       onChange={(v) => setField('weeklyProfile', v)}
                       onCreateOption={(name) =>
                         onAddCustomOption('Weekly Profile', name)
+                      }
+                      onDeleteOption={(name) =>
+                        onDeleteCustomOption?.('Weekly Profile', name)
                       }
                     />
                   </FieldGroup>
@@ -837,9 +887,10 @@ export default function TradeDrawer({
                       size="md"
                       value={form.news}
                       options={selectOptions?.News || []}
-                      placeholder="Select..."
+                      placeholder="Type or select..."
                       onChange={(v) => setField('news', v)}
                       onCreateOption={(name) => onAddCustomOption('News', name)}
+                      onDeleteOption={(name) => onDeleteCustomOption?.('News', name)}
                     />
                   </FieldGroup>
 
@@ -849,9 +900,12 @@ export default function TradeDrawer({
                       size="md"
                       value={form.location}
                       options={selectOptions?.Location || []}
-                      placeholder="Select..."
+                      placeholder="Type or select..."
                       onChange={(v) => setField('location', v)}
                       onCreateOption={(name) => onAddCustomOption('Location', name)}
+                      onDeleteOption={(name) =>
+                        onDeleteCustomOption?.('Location', name)
+                      }
                     />
                   </FieldGroup>
                 </div>

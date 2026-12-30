@@ -8,6 +8,7 @@ import Lightbox from './components/Lightbox';
 import BackupModal from './components/BackupModal';
 import AccountsModal from './components/AccountsModal';
 import BrokerSyncModal from './components/BrokerSyncModal';
+import AladinAIView from './components/AladinAIView';
 import {
   Button,
   EmptyState,
@@ -18,20 +19,25 @@ import {
 import { useToast } from './components/ui/Toast';
 import {
   DEFAULT_UNIT_SETTINGS,
+  computeAccountEquity,
+  computePortfolioEquity,
   formatAccountSize,
   formatDisplayDate,
+  formatMetric,
 } from './utils/analytics';
 
 const VIEW_TITLES = {
   cockpit: 'Dashboard',
   journal: 'Trades',
   analytics: 'Analytics',
+  aladin: 'ALADIN AI',
 };
 
 const VIEW_SHORTCUTS = {
   '1': 'cockpit',
   '2': 'journal',
   '3': 'analytics',
+  '4': 'aladin',
 };
 
 function getNYSessionInfo(now) {
@@ -124,7 +130,9 @@ export default function App() {
   const [lightbox, setLightbox] = useState(null);
   const [backupOpen, setBackupOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [pendingAladinPrompt, setPendingAladinPrompt] = useState(null);
 
   const [clock, setClock] = useState(() => new Date());
   const searchInputRef = useRef(null);
@@ -261,6 +269,19 @@ export default function App() {
     return obj;
   }, [accounts]);
 
+  const accountEquities = useMemo(() => {
+    const map = {};
+    for (const a of accounts) {
+      map[a.id] = computeAccountEquity(a, trades);
+    }
+    return map;
+  }, [accounts, trades]);
+
+  const portfolioEquity = useMemo(
+    () => computePortfolioEquity(accounts, trades, activeAccountId),
+    [accounts, trades, activeAccountId]
+  );
+
   const effectiveSettings = useMemo(
     () => ({
       ...settings,
@@ -322,25 +343,40 @@ export default function App() {
   };
 
   const handleDeleteAccount = async (id, mode = 'reassign') => {
-    const res = await fetch(`/api/accounts/${id}?mode=${mode}`, {
-      method: 'DELETE',
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to delete account');
-    setAccounts(data.accounts || []);
-    setTrades(data.trades || []);
-    if (data.settings) {
-      setSettings(data.settings);
-      setActiveAccountId(data.settings.activeAccountId || data.accounts?.[0]?.id || 'all');
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/accounts/${id}?mode=${mode}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete account');
+      setAccounts(data.accounts || []);
+      setTrades(data.trades || []);
+      if (data.settings) {
+        setSettings(data.settings);
+        setActiveAccountId(
+          data.settings.activeAccountId || data.accounts?.[0]?.id || 'all'
+        );
+      }
+      pushToast({
+        title: data.resetLast ? 'Portfolio reset' : 'Portfolio deleted',
+        description: data.resetLast
+          ? 'Cleared portfolio and created a fresh default account.'
+          : mode === 'delete-trades'
+          ? 'Removed portfolio and all its trades.'
+          : 'Removed portfolio and moved its trades.',
+        variant: 'info',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Delete failed',
+        description: err.message,
+        variant: 'error',
+      });
+    } finally {
+      setDeleting(false);
+      setConfirmDeleteAccount(null);
     }
-    pushToast({
-      title: 'Account deleted',
-      description:
-        mode === 'delete-trades'
-          ? 'Removed account and its trades.'
-          : 'Removed account and reassigned trades.',
-      variant: 'info',
-    });
   };
 
   const handleSaveAccountPopover = (e) => {
@@ -392,6 +428,12 @@ export default function App() {
     setTimeout(() => searchInputRef.current?.focus(), 40);
   }, []);
 
+  const handleAskAladin = useCallback(({ trade = null, prompt = '', label = '', topic = 'review' } = {}) => {
+    setDrawerOpen(false);
+    setPendingAladinPrompt({ trade, prompt, label, topic });
+    setActiveView('aladin');
+  }, []);
+
   // Global keyboard shortcuts (1-3 views, N new trade, / search, [ sidebar)
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -405,6 +447,7 @@ export default function App() {
       if (e.key === 'Escape') {
         if (lightbox) setLightbox(null);
         else if (confirmDelete) setConfirmDelete(null);
+        else if (confirmDeleteAccount) setConfirmDeleteAccount(null);
         else if (accountsOpen) setAccountsOpen(false);
         else if (syncOpen) setSyncOpen(false);
         else if (backupOpen) setBackupOpen(false);
@@ -436,8 +479,11 @@ export default function App() {
     drawerOpen,
     lightbox,
     backupOpen,
+    accountsOpen,
+    syncOpen,
     acctMenuOpen,
     confirmDelete,
+    confirmDeleteAccount,
     mobileNavOpen,
     openNewTrade,
     focusJournalSearch,
@@ -522,6 +568,23 @@ export default function App() {
     }
   };
 
+  const handleDeleteCustomOption = async (field, name) => {
+    const res = await fetch('/api/options', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ field, name }),
+    });
+    const data = await res.json();
+    if (res.ok && data.selectOptions) {
+      setSchema((prev) => ({ ...prev, selectOptions: data.selectOptions }));
+      pushToast({
+        title: `Removed "${name}"`,
+        description: `Deleted custom tag from ${field}.`,
+        variant: 'info',
+      });
+    }
+  };
+
   const existingAssets = useMemo(
     () => Array.from(new Set(trades.map((t) => t.asset).filter(Boolean))).sort(),
     [trades]
@@ -546,7 +609,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-[100dvh] overflow-hidden flex bg-[#0A0A0A] text-[#F5F5F5] font-mono">
+    <div className="h-[100dvh] overflow-hidden flex bg-[#0A0A0A] text-[#F5F5F5] font-sans">
       <a
         href="#main-workspace"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2.5 focus:left-2.5 focus:z-[90] focus:px-3 focus:py-1.5 focus:rounded-[6px] focus:bg-[#E5E5E5] focus:text-[#0A0A0A] focus:text-xs focus:font-semibold"
@@ -568,9 +631,12 @@ export default function App() {
           });
         }}
         accounts={accounts}
+        accountEquities={accountEquities}
+        portfolioEquity={portfolioEquity}
         activeAccountId={activeAccountId}
         onSelectAccount={handleSelectAccount}
         onOpenAccounts={() => setAccountsOpen(true)}
+        onRequestDeleteAccount={(acct) => setConfirmDeleteAccount(acct)}
         onOpenSync={() => setSyncOpen(true)}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileNavOpen}
@@ -627,16 +693,26 @@ export default function App() {
                 }}
                 title={
                   activeAccount
-                    ? `Configure ${activeAccount.name} Size ($) and Default Risk (%)`
-                    : 'Manage Accounts'
+                    ? `${activeAccount.name} · Start: ${formatCompactAccount(
+                        portfolioEquity.startBalance
+                      )} · Net: ${formatMetric(
+                        portfolioEquity.netDollars,
+                        'usd',
+                        2
+                      )} · Updated Equity: ${formatCompactAccount(
+                        portfolioEquity.currentEquity
+                      )}`
+                    : `Total Portfolio Equity: ${formatCompactAccount(
+                        portfolioEquity.currentEquity
+                      )} (${accounts.length} accounts)`
                 }
                 className="h-8 px-2.5 rounded-[6px] bg-[#141414] hover:bg-[#1E1E1E] border border-[#262626] hover:border-[#363636] text-[11px] text-[#CFCFCF] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <SlidersHorizontal className="w-3 h-3 text-[#7A7A7A]" />
                 <span className="hidden sm:inline">
                   {activeAccount
-                    ? `${formatCompactAccount(activeAccount.accountSize)} · ${activeAccount.defaultRiskPercent}%`
-                    : `${accounts.length} Accts`}
+                    ? `${formatCompactAccount(portfolioEquity.currentEquity)} · ${activeAccount.defaultRiskPercent}%`
+                    : `${formatCompactAccount(portfolioEquity.currentEquity)} · ${accounts.length} Accts`}
                 </span>
               </button>
 
@@ -744,7 +820,7 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Workspace Canvas (Locked split for Trades, normal scroll for Dashboard & Analytics) */}
+        {/* Main Workspace Canvas (Locked split for Trades, native scroll for Dashboard, Analytics & ALADIN AI) */}
         <main
           id="main-workspace"
           className={
@@ -774,7 +850,11 @@ export default function App() {
             </div>
           ) : (
             <div
-              key={`${activeView}-${activeAccountId}`}
+              key={
+                activeView === 'aladin'
+                  ? 'aladin-sanctuary'
+                  : `${activeView}-${activeAccountId}`
+              }
               className={
                 activeView === 'journal'
                   ? 'flex-1 min-h-0 flex flex-col animate-view-enter'
@@ -786,10 +866,12 @@ export default function App() {
                   trades={visibleTrades}
                   unit={unit}
                   settings={effectiveSettings}
+                  portfolioEquity={portfolioEquity}
                   brandName={brandName}
                   accountName={activeAccount ? activeAccount.name : 'All Accounts'}
                   onEditTrade={openEditTrade}
                   onNewTrade={openNewTrade}
+                  onAskAladin={handleAskAladin}
                 />
               )}
 
@@ -821,6 +903,23 @@ export default function App() {
                   onNewTrade={openNewTrade}
                 />
               )}
+
+              {activeView === 'aladin' && (
+                <AladinAIView
+                  trades={visibleTrades}
+                  activeAccountId={activeAccountId}
+                  accountName={activeAccount ? activeAccount.name : 'All Accounts'}
+                  unit={unit}
+                  settings={effectiveSettings}
+                  pendingPrompt={pendingAladinPrompt}
+                  onClearPendingPrompt={() => setPendingAladinPrompt(null)}
+                  onOpenTrade={openEditTrade}
+                  onOpenLightbox={(images, index, title) =>
+                    setLightbox({ images, index, title })
+                  }
+                  onToast={pushToast}
+                />
+              )}
             </div>
           )}
           </div>
@@ -840,7 +939,9 @@ export default function App() {
         onSave={handleSaveTrade}
         onDelete={(t) => setConfirmDelete(t)}
         onAddCustomOption={handleAddCustomOption}
+        onDeleteCustomOption={handleDeleteCustomOption}
         onOpenLightbox={(images, index, title) => setLightbox({ images, index, title })}
+        onAskAladin={handleAskAladin}
       />
 
       {/* Broker Auto-Sync Modal (MT5 / cTrader / Exness) */}
@@ -865,14 +966,111 @@ export default function App() {
       <AccountsModal
         open={accountsOpen}
         accounts={accounts}
+        accountEquities={accountEquities}
         trades={trades}
         activeAccountId={activeAccountId}
         onClose={() => setAccountsOpen(false)}
         onSelectAccount={handleSelectAccount}
         onCreateAccount={handleCreateAccount}
         onUpdateAccount={handleUpdateAccount}
-        onDeleteAccount={handleDeleteAccount}
+        onRequestDeleteAccount={(acct) => setConfirmDeleteAccount(acct)}
       />
+
+      {/* Delete Portfolio Confirmation Modal */}
+      {confirmDeleteAccount && (() => {
+        const acctTradesCount = trades.filter(
+          (t) => t.accountId === confirmDeleteAccount.id
+        ).length;
+        const isLastAccount = accounts.length <= 1;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-dialog-title"
+            className="fixed inset-0 z-[75] bg-[var(--bg-overlay)] backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !deleting && setConfirmDeleteAccount(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#171717] border border-[#2C2C2C] rounded-[8px] p-5 shadow-[var(--shadow-modal)] animate-modal-enter"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-[6px] bg-[#281414] border border-[#3D1F1F] flex items-center justify-center text-[#E86D69] shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3
+                    id="delete-account-dialog-title"
+                    className="text-xs font-semibold text-[#F5F5F5]"
+                  >
+                    {isLastAccount ? 'Reset portfolio?' : 'Delete portfolio?'}
+                  </h3>
+                  <p className="text-xs text-[#8A8A8A] mt-1 leading-relaxed">
+                    {isLastAccount ? (
+                      <>
+                        This is your only portfolio. Deleting{' '}
+                        <strong className="text-[#F5F5F5]">
+                          {confirmDeleteAccount.name}
+                        </strong>{' '}
+                        will permanently delete its{' '}
+                        <strong className="text-[#F5F5F5]">{acctTradesCount}</strong>{' '}
+                        trade(s) and reset to a fresh empty account.
+                      </>
+                    ) : (
+                      <>
+                        Remove{' '}
+                        <strong className="text-[#F5F5F5]">
+                          {confirmDeleteAccount.name}
+                        </strong>{' '}
+                        ({acctTradesCount}{' '}
+                        {acctTradesCount === 1 ? 'trade' : 'trades'})? You can move its
+                        trades to another portfolio or delete everything permanently.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 mt-5">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => setConfirmDeleteAccount(null)}
+                >
+                  Cancel
+                </Button>
+                {!isLastAccount && acctTradesCount > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={deleting}
+                    onClick={() =>
+                      handleDeleteAccount(confirmDeleteAccount.id, 'reassign')
+                    }
+                  >
+                    Move Trades &amp; Delete
+                  </Button>
+                )}
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={deleting}
+                  onClick={() =>
+                    handleDeleteAccount(confirmDeleteAccount.id, 'delete-trades')
+                  }
+                >
+                  {isLastAccount
+                    ? 'Reset & Delete Trades'
+                    : acctTradesCount > 0
+                    ? 'Delete All'
+                    : 'Delete Portfolio'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Fullscreen Chart Screenshot Lightbox */}
       <Lightbox
@@ -904,7 +1102,7 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-dialog-title"
-          className="fixed inset-0 z-[var(--z-modal)] bg-[var(--bg-overlay)] backdrop-blur-xs flex items-center justify-center p-4 font-mono"
+          className="fixed inset-0 z-[var(--z-modal)] bg-[var(--bg-overlay)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => !deleting && setConfirmDelete(null)}
         >
           <div

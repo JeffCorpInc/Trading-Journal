@@ -90,7 +90,7 @@ export default function TableTabFilter({
 
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-2.5 font-mono ${className}`}
+      className={`flex flex-wrap items-center justify-between gap-2.5 ${className}`}
       role="toolbar"
       aria-label="Pair and outcome filters"
     >
